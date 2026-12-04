@@ -152,7 +152,7 @@ test('day news line: no overnight news and all-neutral news say why the day is w
   const none = deriveOvernightSignal([], window);
   const neutral = deriveOvernightSignal([article(OVERNIGHT, 'neutral'), article(OVERNIGHT, 'neutral')], window);
   assert.equal(dayNewsLine(none), NO_OVERNIGHT_NEWS_MESSAGE);
-  assert.equal(dayNewsLine(none), '판단 유보 · 밤사이 새 뉴스 없음');
+  assert.equal(dayNewsLine(none), '판단 유보 · 밤사이 분류된 새 뉴스 없음');
   assert.equal(dayNewsLine(neutral), NEUTRAL_OVERNIGHT_NEWS_MESSAGE);
   assert.equal(dayNewsLine(neutral), '판단 유보 · 밤사이 뉴스는 방향이 뚜렷하지 않음');
   assert.equal(dayNewsLine(deriveOvernightSignal(twoPositive(), window)), '밤사이 긍정 기사 2건');
@@ -388,7 +388,7 @@ test('case, sample, target, evidence and coverage lines', () => {
   assert.match(sampleLine(directionStats('supports', 'week').sample!), /^사건 주 24개 · 나머지 주 180개 · /);
   const h = history();
   assert.equal(targetLine('day', h.horizons.day.targetWindow), '대상: 11/24(화) 한국거래소 종가(전일 종가 대비)');
-  assert.equal(targetLine('week', h.horizons.week.targetWindow), "대상: 11/24(화)~11/30(월) 한국거래소 5거래일 · 화면 아래 '다음 주 참고 기간'과 다름");
+  assert.equal(targetLine('week', h.horizons.week.targetWindow), "대상: 11/24(화)~11/30(월) 한국거래소 5거래일 · '다음 주 참고 기간'(달력의 월~금)과 세는 방법이 다름");
   assert.equal(targetLine('day', { ...h.horizons.day.targetWindow, exchange: 'NASDAQ', basis: 'weekdays_only' }),
     '대상: 11/24(화) 나스닥 종가(전일 종가 대비) · 휴장일 미반영(평일 기준)');
   assert.equal(targetLine('day', { ...h.horizons.day.targetWindow, exchange: 'NYSE' }), '대상: 11/24(화) NYSE 종가(전일 종가 대비)');
@@ -410,7 +410,7 @@ test('exclusion and source lines: labels by prefix and reason, raw keys otherwis
   assert.deepEqual(excludedLines({
     week_overlap: 2, case_recent: 3, day_price_gap: 1, day_pending: 0, week_mystery: 4, other_key: 5, day_constructor: 1, case_not_overnight: 2,
   }), [
-    '다음 주 제외 · 겹치는 구간 2건', '사례 제외 · 현재 기사 기간과 겹침 3건', '다음 거래일 제외 · 가격 공백 1건', 'week_mystery 4건', 'other_key 5건',
+    '주 단위 표본 제외 · 겹치는 구간 2건', '사례 제외 · 현재 기사 기간과 겹침 3건', '하루 단위 표본 제외 · 가격 공백 1건', 'week_mystery 4건', 'other_key 5건',
     'day_constructor 1건', '사례 제외 · 밤사이 기사 아님 2건',
   ]);
   assert.deepEqual(excludedLines({}), []);
@@ -524,33 +524,33 @@ test('no exported string and no function output contains a forbidden word or an 
 
 test('KST times: UTC + 9 h as M/D(요일) HH:MM KST, the year only outside the target year, anything else unchanged', () => {
   const kst = view.formatKstTime;
-  assert.equal(kst('2026-11-20T21:00:00.000Z', 2026), '11/21(토) 06:00 KST');
-  assert.equal(kst('2026-11-23T06:30:00.000Z', 2026), '11/23(월) 15:30 KST');
-  assert.equal(kst('2026-11-24T00:00:00.000Z', 2026), '11/24(화) 09:00 KST');
+  assert.equal(kst('2026-11-20T21:00:00.000Z', 2026), '11/21(토) 06:00\u00a0KST');
+  assert.equal(kst('2026-11-23T06:30:00.000Z', 2026), '11/23(월) 15:30\u00a0KST');
+  assert.equal(kst('2026-11-24T00:00:00.000Z', 2026), '11/24(화) 09:00\u00a0KST');
   // Hours and minutes keep two digits, month and day none; seconds are dropped, never rounded up.
-  assert.equal(kst('2026-01-04T23:05:59.999Z', 2026), '1/5(월) 08:05 KST');
-  assert.equal(kst('2026-11-20T15:00:00.000Z', 2026), '11/21(토) 00:00 KST', 'KST midnight');
-  assert.equal(kst('2026-11-20T14:59:59.999Z', 2026), '11/20(금) 23:59 KST');
+  assert.equal(kst('2026-01-04T23:05:59.999Z', 2026), '1/5(월) 08:05\u00a0KST');
+  assert.equal(kst('2026-11-20T15:00:00.000Z', 2026), '11/21(토) 00:00\u00a0KST', 'KST midnight');
+  assert.equal(kst('2026-11-20T14:59:59.999Z', 2026), '11/20(금) 23:59\u00a0KST');
   // An offset or a short form is the same instant.
-  assert.equal(kst('2026-11-21T06:00:00+09:00', 2026), '11/21(토) 06:00 KST');
-  assert.equal(kst('2026-11-20T16:00:00-05:00', 2026), '11/21(토) 06:00 KST');
-  assert.equal(kst('2026-11-20T21:00Z', 2026), '11/21(토) 06:00 KST');
+  assert.equal(kst('2026-11-21T06:00:00+09:00', 2026), '11/21(토) 06:00\u00a0KST');
+  assert.equal(kst('2026-11-20T16:00:00-05:00', 2026), '11/21(토) 06:00\u00a0KST');
+  assert.equal(kst('2026-11-20T21:00Z', 2026), '11/21(토) 06:00\u00a0KST');
   // The year appears only when the KST date's year is not the target window's, on both sides of New Year.
-  assert.equal(kst('2026-12-31T14:59:00.000Z', 2027), '2026/12/31(목) 23:59 KST');
-  assert.equal(kst('2026-12-31T15:00:00.000Z', 2027), '1/1(금) 00:00 KST');
-  assert.equal(kst('2026-12-31T15:00:00.000Z', 2026), '2027/1/1(금) 00:00 KST');
-  assert.equal(kst('2025-11-20T21:00:00.000Z', 2026), '2025/11/21(금) 06:00 KST');
-  assert.equal(kst('2026-11-20T21:00:00.000Z', Number.NaN), '2026/11/21(토) 06:00 KST');
+  assert.equal(kst('2026-12-31T14:59:00.000Z', 2027), '2026/12/31(목) 23:59\u00a0KST');
+  assert.equal(kst('2026-12-31T15:00:00.000Z', 2027), '1/1(금) 00:00\u00a0KST');
+  assert.equal(kst('2026-12-31T15:00:00.000Z', 2026), '2027/1/1(금) 00:00\u00a0KST');
+  assert.equal(kst('2025-11-20T21:00:00.000Z', 2026), '2025/11/21(금) 06:00\u00a0KST');
+  assert.equal(kst('2026-11-20T21:00:00.000Z', Number.NaN), '2026/11/21(토) 06:00\u00a0KST');
   // Not an instant with a zone, or a field out of range: unchanged, never a guessed time.
   for (const bad of [
     '', 'yesterday', '2026-11-20', '2026-11-20T21:00:00', '2026-11-20 21:00:00Z', ' 2026-11-20T21:00:00Z', '2026-11-20T21:00:00z',
     '2026-02-30T00:00:00Z', '2026-02-29T00:00:00Z', '2026-13-01T00:00:00Z', '2026-11-20T24:00:00Z', '2026-11-20T23:60:00Z', '2026-11-20T23:59:60Z',
   ]) assert.equal(kst(bad, 2026), bad, JSON.stringify(bad));
-  assert.equal(kst('2028-02-29T00:00:00Z', 2028), '2/29(화) 09:00 KST', 'a leap day');
+  assert.equal(kst('2028-02-29T00:00:00Z', 2028), '2/29(화) 09:00\u00a0KST', 'a leap day');
   assert.equal(view.targetYear({ start: '2026-11-24' }), 2026);
   assert.equal(view.targetYear({ start: '2027-01-04' }), 2027);
-  assert.equal(view.lastNewsCheckLine('2026-11-23T05:00:00.000Z', 2026), '마지막 뉴스 확인 11/23(월) 14:00 KST');
-  assert.equal(view.lastNewsCheckLine('2026-12-30T05:00:00.000Z', 2027), '마지막 뉴스 확인 2026/12/30(수) 14:00 KST');
+  assert.equal(view.lastNewsCheckLine('2026-11-23T05:00:00.000Z', 2026), '마지막 뉴스 확인 11/23(월) 14:00\u00a0KST');
+  assert.equal(view.lastNewsCheckLine('2026-12-30T05:00:00.000Z', 2027), '마지막 뉴스 확인 2026/12/30(수) 14:00\u00a0KST');
   assert.equal(view.LAST_NEWS_CHECK_LABEL, '마지막 뉴스 확인');
 });
 
@@ -563,7 +563,7 @@ test('KST times agree with the runtime\'s Asia/Seoul zone at instants sampled fr
   let checked = 0;
   for (let ms = Date.parse('2024-01-01T00:00:00Z'); ms < Date.parse('2028-01-01T00:00:00Z'); ms += 7 * HOUR + 13 * 60_000 + 17_123) {
     const parts = Object.fromEntries(format.formatToParts(new Date(ms)).map(part => [part.type, part.value]));
-    const expected = `${parts.year === '2026' ? '' : `${parts.year}/`}${parts.month}/${parts.day}(${weekdays[parts.weekday!]}) ${parts.hour}:${parts.minute} KST`;
+    const expected = `${parts.year === '2026' ? '' : `${parts.year}/`}${parts.month}/${parts.day}(${weekdays[parts.weekday!]}) ${parts.hour}:${parts.minute}\u00a0KST`;
     assert.equal(view.formatKstTime(iso(ms), 2026), expected, iso(ms));
     checked += 1;
   }
@@ -604,7 +604,7 @@ test('history view: news gathered before the overnight window opened is not chec
   assert.equal(v.day.newsLine, core.NOT_CHECKED_OVERNIGHT_MESSAGE);
   assert.equal(v.day.newsLine, '판단 유보 · 밤사이 뉴스 아직 확인 전');
   assert.equal(dayNewsLine(v.day.overnight!), '판단 유보 · 밤사이 뉴스 아직 확인 전');
-  assert.equal(v.day.lastCheckLine, '마지막 뉴스 확인 11/23(월) 14:00 KST');
+  assert.equal(v.day.lastCheckLine, '마지막 뉴스 확인 11/23(월) 14:00\u00a0KST');
   assert.equal(v.day.verdict, null);
   assert.equal(v.day.direction, null);
   assert.deepEqual(v.day.integrated, { signal: 'withheld', changed: false, note: 'baseline_withheld' });
@@ -638,7 +638,7 @@ test('history view: news gathered before the overnight window opened is not chec
     },
   };
   const late = deriveHistoryView(analysis({ asOf: '2026-12-30T05:00:00.000Z' }), yearEnd, NOW);
-  assert.equal(late.day.lastCheckLine, '마지막 뉴스 확인 2026/12/30(수) 14:00 KST');
+  assert.equal(late.day.lastCheckLine, '마지막 뉴스 확인 2026/12/30(수) 14:00\u00a0KST');
   for (const text of [v.day.newsLine, v.day.lastCheckLine!, late.day.lastCheckLine!, view.evidenceTitle('day', { ...base.horizons.day.targetWindow, phase: 'in_session' })]) {
     for (const arrow of ARROWS) assert.ok(!text.includes(arrow), text);
     for (const word of [...FORBIDDEN, '보장', '권유']) assert.ok(!text.includes(word), `"${word}" in "${text}"`);
@@ -658,13 +658,13 @@ test('day card news line for every overnight reason: the withheld ones name why,
 
 test('KST times do not move with US daylight saving time, and a zone written another way is unchanged text', () => {
   // The US clocks change on 2026-03-08 and 2026-11-01 (Sundays, 2:00 local); KST stays UTC + 9 h on both sides.
-  assert.equal(view.formatKstTime('2026-03-08T06:59:00.000Z', 2026), '3/8(일) 15:59 KST');
-  assert.equal(view.formatKstTime('2026-03-08T07:00:00.000Z', 2026), '3/8(일) 16:00 KST');
-  assert.equal(view.formatKstTime('2026-11-01T05:59:00.000Z', 2026), '11/1(일) 14:59 KST');
-  assert.equal(view.formatKstTime('2026-11-01T06:00:00.000Z', 2026), '11/1(일) 15:00 KST');
+  assert.equal(view.formatKstTime('2026-03-08T06:59:00.000Z', 2026), '3/8(일) 15:59\u00a0KST');
+  assert.equal(view.formatKstTime('2026-03-08T07:00:00.000Z', 2026), '3/8(일) 16:00\u00a0KST');
+  assert.equal(view.formatKstTime('2026-11-01T05:59:00.000Z', 2026), '11/1(일) 14:59\u00a0KST');
+  assert.equal(view.formatKstTime('2026-11-01T06:00:00.000Z', 2026), '11/1(일) 15:00\u00a0KST');
   // The NASDAQ close in each season, written with its New York offset: 16:00 EDT is 05:00 KST, 16:00 EST 06:00 KST.
-  assert.equal(view.formatKstTime('2026-03-09T16:00:00-04:00', 2026), '3/10(화) 05:00 KST');
-  assert.equal(view.formatKstTime('2026-11-02T16:00:00-05:00', 2026), '11/3(화) 06:00 KST');
+  assert.equal(view.formatKstTime('2026-03-09T16:00:00-04:00', 2026), '3/10(화) 05:00\u00a0KST');
+  assert.equal(view.formatKstTime('2026-11-02T16:00:00-05:00', 2026), '11/3(화) 06:00\u00a0KST');
   for (const bad of ['2026-11-20T21:00:00+0900', '2026-11-20T21:00:00.Z', '+002026-11-20T21:00:00Z', '2026-11-20t21:00:00Z']) {
     assert.equal(view.formatKstTime(bad, 2026), bad, bad);
   }

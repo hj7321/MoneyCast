@@ -441,7 +441,7 @@ test('the day card is chosen first and choosing the week card switches the evide
   assert.equal(within(section).queryByRole('heading', { name: '③ 다음 거래일 참고 전망(통합)' }), null);
   assert.ok(within(section).getByText(CASE_WINDOW_NOTES.week));
   assert.ok(within(section).getByText(RESULT_DEFINITIONS.week));
-  assert.ok(within(section).getByText("대상: 11/24(화)~11/30(월) 한국거래소 5거래일 · 화면 아래 '다음 주 참고 기간'과 다름"));
+  assert.ok(within(section).getByText("대상: 11/24(화)~11/30(월) 한국거래소 5거래일 · '다음 주 참고 기간'(달력의 월~금)과 세는 방법이 다름"));
   assert.equal(within(section).queryByText(/^밤사이 뉴스 기준:/), null);
   assert.equal(within(section).queryByText(/^밤사이 기사 근거 수준:/), null);
   assertCleanText(section);
@@ -547,7 +547,7 @@ test('overnight articles that are all neutral read differently from an overnight
   await openCompany(/SK하이닉스/);
   section = await readyOutlook();
   ({ day, week } = cards(section));
-  assert.ok(within(day).getByText('판단 유보 · 밤사이 새 뉴스 없음'));
+  assert.ok(within(day).getByText('판단 유보 · 밤사이 분류된 새 뉴스 없음'));
   assert.equal(within(day).queryByText('판단 유보 · 밤사이 뉴스는 방향이 뚜렷하지 않음'), null);
   assert.ok(within(week).getByText('상승 전망'));
 });
@@ -822,10 +822,10 @@ test('news gathered before the overnight window opened: the day card says it is 
   let { day, week } = cards(section);
   assert.ok(within(day).getByText('판단 유보'));
   assert.ok(day.querySelector('.history-signal-withheld'));
-  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 11/23(월) 14:00 KST', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
-  assert.equal(within(day).queryByText('판단 유보 · 밤사이 새 뉴스 없음'), null);
+  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 11/23(월) 14:00\u00a0KST', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
+  assert.equal(within(day).queryByText('판단 유보 · 밤사이 분류된 새 뉴스 없음'), null);
   // The button's name reads the lines in order.
-  assert.ok(screen.getByRole('button', { name: /밤사이 뉴스 아직 확인 전 마지막 뉴스 확인 11\/23\(월\) 14:00 KST 과거 비슷한 날/ }));
+  assert.ok(screen.getByRole('button', { name: /밤사이 뉴스 아직 확인 전 마지막 뉴스 확인 11\/23\(월\) 14:00\u00a0KST 과거 비슷한 날/ }));
   // The week keeps the seven-day rule and gets no check line.
   assert.ok(within(week).getByText('상승 전망'));
   assert.deepEqual(cardLines(week), ['최근 7일 긍정 기사 2건', '과거 비슷한 주: 지지']);
@@ -840,7 +840,7 @@ test('news gathered before the overnight window opened: the day card says it is 
   await openCompany(/SK하이닉스/);
   section = await readyOutlook();
   ({ day } = cards(section));
-  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 새 뉴스 없음', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
+  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 분류된 새 뉴스 없음', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
   assert.equal(within(section).queryByText(/^마지막 뉴스 확인/), null);
 });
 
@@ -904,7 +904,7 @@ test('every time in the outlook is compact KST, with the year only when it is no
   section = await readyOutlook();
   const { day, week } = cards(section);
   assert.ok(within(day).getByText('다음 거래일 · 1/4(월)'));
-  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 2026/12/30(수) 14:00 KST', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
+  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 2026/12/30(수) 14:00\u00a0KST', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
   assert.ok(within(week).getByText('다음 주 · 1/4(월)~1/8(금)'));
   block = evidence(section);
   assert.ok(within(block).getByText('밤사이 뉴스 기준: 2026/12/30(수) 15:30 KST ~ 1/4(월) 09:00 KST'));
@@ -947,7 +947,7 @@ test('on NASDAQ, news gathered before the US close has not checked the overnight
   const { day, week } = cards(section);
   assert.equal(day.querySelector('.history-card-title')?.textContent, '다음 거래일 · 11/24(화)');
   assert.ok(day.querySelector('.history-signal-withheld'));
-  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 11/24(화) 05:00 KST', STATS_NOT_PUBLIC_MESSAGE]);
+  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 11/24(화) 05:00\u00a0KST', STATS_NOT_PUBLIC_MESSAGE]);
   assert.deepEqual(cardLines(week), ['최근 7일 긍정 기사 1건', STATS_NOT_PUBLIC_MESSAGE]);
   const block = evidence(section);
   assert.ok(within(block).getByText('밤사이 뉴스 기준: 11/24(화) 06:00 KST ~ 11/24(화) 23:30 KST'));
@@ -960,7 +960,7 @@ test('on NASDAQ, news gathered before the US close has not checked the overnight
   serve({ news: () => json(news(MSFT, { asOf: '2026-11-23T22:00:00.000Z', articles: early.articles })), history: notPublic });
   await openCompany(/마이크로소프트/);
   section = await readyOutlook();
-  assert.deepEqual(cardLines(cards(section).day), ['판단 유보 · 밤사이 새 뉴스 없음', STATS_NOT_PUBLIC_MESSAGE]);
+  assert.deepEqual(cardLines(cards(section).day), ['판단 유보 · 밤사이 분류된 새 뉴스 없음', STATS_NOT_PUBLIC_MESSAGE]);
 });
 
 test('in every phase on both exchanges the day horizon has one name on its card and in its evidence, and the week is always the next week', async () => {

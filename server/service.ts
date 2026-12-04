@@ -21,8 +21,8 @@ export function nextAnalysisWeek(now: Date): { start: string; end: string } {
 const RISKS = [
   '뉴스는 미래 주가 방향을 증명하지 않으며 이미 가격에 반영되었을 수 있습니다.',
   '공시·실적·금리·환율과 예상하지 못한 사건으로 뉴스 분위기와 주가가 다르게 움직일 수 있습니다.',
-  '기사 분류는 제공자가 작성한 참고 정보이며 독립적인 사실 확인이나 예측 정확도 검증을 거치지 않았습니다.',
-  '분석 기간은 서울 기준 다음 월~금입니다. 거래소별 휴장일과 시차는 별도 시장 달력이 필요합니다.',
+  '기사 분류는 뉴스 제공자의 감성 점수나 두 AI가 같게 본 판단을 옮긴 참고 정보입니다. 기사 내용이 사실인지 따로 확인하지 않았고, 이 분류로 만든 판단이 맞는지도 아직 검증하지 않았습니다.',
+  '‘다음 주 참고 기간’은 서울 달력의 다음 월~금이며, 거래소 휴장일과 시장별 시차를 반영하지 않습니다.',
 ];
 
 /** Results missing a failed source are refreshed sooner than complete ones. */
@@ -132,7 +132,7 @@ export function createNewsService(provider: NewsProvider, clock: () => Date = ()
       else if (classified.length < 3 && unclassifiedCount > 0) summary = `최근 기사 ${related.length}건 중 ${unclassifiedCount}건은 분류 미확인입니다. 분류된 기사 ${classified.length}건만으로 다음 주 방향을 판단하기에 근거가 부족합니다.`;
       else if (related.length < 3) summary = '최근 기사가 3건 미만으로, 다음 주 방향을 판단하기에 근거가 부족합니다.';
       else if (positive.length === 0 && negative.length === 0) summary = '분류를 확인한 최근 기사가 모두 중립으로 분류되어 다음 주 방향 판단을 유보합니다.';
-      else if (sufficient) summary = `${positive.length > 0 ? '긍정' : '부정'}적으로 분류된 뉴스 요인이 있습니다. 다음 주 주가 방향은 불확실하며, 이 요약은 상승·하락 예측이 아닙니다.`;
+      else if (sufficient) summary = `${positive.length > 0 ? '긍정' : '부정'}적으로 분류된 뉴스 요인이 있습니다. 다음 주 주가 방향은 불확실하며, 이 요약은 최근 7일 기사의 분류를 정리한 참고 정보입니다.`;
       const factors = synthesizeFactors(related, now, { ai: !!judged.status, unrelated: unrelatedCount });
       const aiOutput = articles.some(article => article.summary || article.aiJudgements);
       // The pool keeps unrelated articles with their judgements, so they are not judged again.

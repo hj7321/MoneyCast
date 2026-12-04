@@ -266,7 +266,7 @@ test('get_articles: related articles in order with stable ids, filters, and link
     time: { id: (articles[0]!.time as { id: string }).id, label: '게시 시각' },
   });
   assert.deepEqual(Object.keys(articles[0]!), ['id', 'title', 'source', 'sentiment', 'topics', 'overnight', 'time']);
-  assert.equal(value(ctx, articles[0]!.time), '11/27(금) 17:00 KST');
+  assert.equal(value(ctx, articles[0]!.time), '11/27(금) 17:00\u00a0KST');
   // A crawler's time is named as such; an article without topics gets the factor summary's keyword topics.
   assert.deepEqual([(articles[3]!.time as { label: string }).label, articles[3]!.topics, articles[3]!.overnight, articles[1]!.overnight],
     ['처음 확인한 시각', ['other'], true, false]);
@@ -377,13 +377,13 @@ test('get_data_status: times, sources and limits; statistics time, coverage and 
   const ctx = contextOf(publicHistory());
   const result = run(ctx, 'get_data_status');
   assert.equal(result.status, 'ok');
-  assert.equal(value(ctx, result.asOf), '11/27(금) 18:30 KST');
+  assert.equal(value(ctx, result.asOf), '11/27(금) 18:30\u00a0KST');
   const window = result.newsWindow as Record<string, unknown>;
-  assert.deepEqual([value(ctx, window.start), value(ctx, window.end)], ['11/20(금) 18:30 KST', '11/27(금) 18:30 KST']);
+  assert.deepEqual([value(ctx, window.start), value(ctx, window.end)], ['11/20(금) 18:30\u00a0KST', '11/27(금) 18:30\u00a0KST']);
   assert.equal(value(ctx, result.provider), 'Marketaux');
   assert.deepEqual(result.sources, [{ label: 'Marketaux', status: 'ok' }, { label: 'GDELT', status: 'ok' }]);
   assert.deepEqual([result.history, result.statsPublic, result.statsAge], ['ready', true, 'fresh']);
-  assert.equal(value(ctx, result.computedAt), '11/27(금) 15:31 KST');
+  assert.equal(value(ctx, result.computedAt), '11/27(금) 15:31\u00a0KST');
   assert.equal(value(ctx, result.lastPriceDate), '2026-11-24');
   assert.equal(value(ctx, result.sourcesLine), '출처: 뉴스 Marketaux, GDELT · 가격 금융위원회 주식시세(미조정 가격)');
   assert.equal(value(ctx, result.coverage), '기사 4321건 · 사건 876개 · 판정 표본 98개 · 관측 공백 2개');

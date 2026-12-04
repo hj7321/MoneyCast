@@ -131,7 +131,7 @@ test('overnight summary text names direction and count, and the empty and confli
   const day = (s: string) => at(`2026-11-09T${s}.000Z`, 'positive');
   assert.equal(overnightSummaryText(deriveOvernightSignal([day('12:00:00'), day('13:00:00')], window)), '밤사이 긍정 기사 2건');
   assert.equal(overnightSummaryText(deriveOvernightSignal([at('2026-11-09T12:00:00.000Z', 'negative')], window)), '밤사이 부정 기사 1건');
-  assert.equal(overnightSummaryText(deriveOvernightSignal([], window)), '밤사이 새 뉴스 없음');
+  assert.equal(overnightSummaryText(deriveOvernightSignal([], window)), '밤사이 분류된 새 뉴스 없음');
   assert.equal(
     overnightSummaryText(deriveOvernightSignal([day('12:00:00'), at('2026-11-09T12:00:00.000Z', 'negative')], window)),
     '밤사이 긍정·부정 기사가 섞임',
@@ -329,7 +329,7 @@ test('labels use the plan wording', () => {
   assert.deepEqual(SIGNAL_LABELS, { positive: '상승 전망', negative: '하락 전망', withheld: '판단 유보' });
   assert.deepEqual(HORIZON_LABELS, { day: '다음 거래일', week: '다음 주' });
   assert.equal(VERDICT_LABELS.insufficient, '근거 부족');
-  assert.equal(history.NO_OVERNIGHT_NEWS_MESSAGE, '판단 유보 · 밤사이 새 뉴스 없음');
+  assert.equal(history.NO_OVERNIGHT_NEWS_MESSAGE, '판단 유보 · 밤사이 분류된 새 뉴스 없음');
   assert.equal(history.STATS_NOT_PUBLIC_MESSAGE, '과거 사례 통계는 데이터 이용 허가 확인 뒤 공개');
 });
 
@@ -490,9 +490,9 @@ test('overnight signal: related articles that are all neutral give all_neutral, 
 test('overnight summary text and messages for all-neutral and empty windows', () => {
   const neutral = deriveOvernightSignal([at('2026-11-09T12:00:00.000Z', 'neutral'), at('2026-11-09T13:00:00.000Z', 'neutral')], window);
   assert.equal(overnightSummaryText(neutral), '밤사이 뉴스는 방향이 뚜렷하지 않음');
-  assert.equal(overnightSummaryText(deriveOvernightSignal([], window)), '밤사이 새 뉴스 없음');
+  assert.equal(overnightSummaryText(deriveOvernightSignal([], window)), '밤사이 분류된 새 뉴스 없음');
   assert.equal(history.NEUTRAL_OVERNIGHT_NEWS_MESSAGE, '판단 유보 · 밤사이 뉴스는 방향이 뚜렷하지 않음');
-  assert.equal(history.NO_OVERNIGHT_NEWS_MESSAGE, '판단 유보 · 밤사이 새 뉴스 없음');
+  assert.equal(history.NO_OVERNIGHT_NEWS_MESSAGE, '판단 유보 · 밤사이 분류된 새 뉴스 없음');
   assert.notEqual(history.NEUTRAL_OVERNIGHT_NEWS_MESSAGE, history.NO_OVERNIGHT_NEWS_MESSAGE);
 });
 
@@ -591,6 +591,6 @@ test('every overnight reason has its own summary line, and only one_direction co
     : { signal: 'withheld', reason, counts: reason === 'conflicting' ? { ...zero, positive: 1, negative: 1 } : zero, evidence: reason === 'conflicting' ? 'low' : 'none' };
   // In OVERNIGHT_REASONS order: a reason added there fails here until its line is written.
   assert.deepEqual(history.OVERNIGHT_REASONS.map(reason => overnightSummaryText(signalFor(reason))), [
-    '밤사이 긍정·부정 기사가 섞임', '밤사이 부정 기사 2건', '밤사이 새 뉴스 없음', '밤사이 뉴스는 방향이 뚜렷하지 않음', '밤사이 뉴스 아직 확인 전',
+    '밤사이 긍정·부정 기사가 섞임', '밤사이 부정 기사 2건', '밤사이 분류된 새 뉴스 없음', '밤사이 뉴스는 방향이 뚜렷하지 않음', '밤사이 뉴스 아직 확인 전',
   ]);
 });
