@@ -52,7 +52,7 @@ const privateHistory = (): CompanyHistory =>
   buildCompanyHistory({ company: COMPANY, exchange: 'KRX', nowMs: NOW, publicMarkets: parsePublicMarkets(''), stats: null });
 const OFF: CompanyHistory = { version: NEWS_HISTORY_VERSION, companyId: COMPANY.id, status: 'off' };
 
-const NEWS_TIME_LINE = '뉴스 기준 11/27(금) 18:30 KST';
+const NEWS_TIME_LINE = '뉴스 기준 11/27(금) 18:30\u00a0KST';
 const HISTORY_TEMPLATE = "삼성전자의 다음 거래일 · 11/30(월) 카드는 '상승 전망', 다음 주 · 11/30(월)~12/4(금) 카드는 '상승 전망'입니다. " +
   "밤사이 긍정 기사 1건. 최근 7일 긍정 기사 1건. 자세한 근거는 화면의 '근거 보기'에서 확인할 수 있습니다.";
 const ANALYSIS_TEMPLATE = "삼성전자의 현재 뉴스 분석은 '뉴스 참고 · 불확실성 존재'이고 근거 수준은 '보통'입니다. " +
@@ -368,7 +368,7 @@ test('two tools, then an answer: three calls, filled from the facts the tools ad
   const result = await ask.answer(question("'시장 대비'가 무슨 뜻인가요?"));
   assert.equal(result.status, 'answered');
   assert.deepEqual(result.status === 'answered' && [result.by, result.text, result.evidence], [
-    'ai', `${ASK_TERMS.market_relative.label}: ${ASK_TERMS.market_relative.text} 뉴스 기준 시각은 11/27(금) 18:30 KST입니다.`, [],
+    'ai', `${ASK_TERMS.market_relative.label}: ${ASK_TERMS.market_relative.text} 뉴스 기준 시각은 11/27(금) 18:30\u00a0KST입니다.`, [],
   ]);
   assert.equal(client.prompts.length, 3);
   assert.deepEqual(client.prompts.map(prompt => userOf(prompt).round), [1, 2, 3]);

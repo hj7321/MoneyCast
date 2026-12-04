@@ -68,6 +68,8 @@ export const IN_SESSION_DAY_TITLE = '오늘 장 전망 · 장 시작 전 기준'
 export const IN_SESSION_DAY_LABEL = '오늘 장';
 export const EVIDENCE_TITLE = '근거 보기';
 export const LAST_NEWS_CHECK_LABEL = '마지막 뉴스 확인';
+/** Title of the existing summary (①) while the outlook is shown, so it names its basis as ② and ④ do. */
+export const CURRENT_ANALYSIS_TITLE = '① 현재 기사 기반 판단 · 최근 7일 기사 기준';
 export const CASES_SECTION_TITLE = '② 과거 유사 기사와 이후 실제 주가';
 export const BASIS_SECTION_TITLE = '④ 표본·불확실성·데이터 기준';
 export const HISTORY_LOADING_MESSAGE = '두 기간 전망을 준비하고 있습니다';
@@ -92,7 +94,7 @@ export const CASE_WINDOW_NOTES: Record<Horizon, string> = {
 };
 
 export const RESULT_DEFINITIONS: Record<Horizon, string> = {
-  day: '결과 정의: 다음 거래일 종가를 전일 종가와 비교한 시장 대비 등락(제자리 범위 제외)',
+  day: '결과 정의: 대상 거래일 종가를 바로 앞 거래일 종가와 비교한 시장 대비 등락(제자리 범위 제외)',
   week: '결과 정의: 기준 시각 뒤 다음 5거래일(첫날 시가 ~ 다섯째 날 종가)의 시장 대비 등락(제자리 범위 제외)',
 };
 
@@ -132,7 +134,7 @@ export const EXCLUSION_LABELS: Record<string, string> = {
   not_overnight: '밤사이 기사 아님',
 };
 
-export const EXCLUSION_PREFIX_LABELS: Record<'day_' | 'week_' | 'case_', string> = { day_: '다음 거래일', week_: '다음 주', case_: '사례' };
+export const EXCLUSION_PREFIX_LABELS: Record<'day_' | 'week_' | 'case_', string> = { day_: '하루 단위 표본', week_: '주 단위 표본', case_: '사례' };
 
 /** Own keys only: a server-sent key such as 'constructor' never reaches Object.prototype. */
 function ownLabel(labels: Readonly<Record<string, string>>, key: string): string | undefined {
@@ -174,6 +176,7 @@ function instantMs(value: string): number {
  * An instant as Korean wall-clock time, '2026-11-20T21:00:00.000Z' giving '11/21(토) 06:00 KST'. KST is UTC + 9 h all
  * year (no daylight saving time), so no Intl time zone is needed. The year is added, '2025/12/31(수) 18:00 KST', only
  * when it differs from `contextYear` (the target window's year). Text that is not such an instant comes back unchanged.
+ * The space before KST is a no-break space (U+00A0), so a narrow screen never moves 'KST' alone onto the next line.
  */
 export function formatKstTime(value: string, contextYear: number): string {
   const ms = instantMs(value);
@@ -182,7 +185,7 @@ export function formatKstTime(value: string, contextYear: number): string {
   const year = kst.getUTCFullYear();
   const two = (n: number) => String(n).padStart(2, '0');
   const date = `${kst.getUTCMonth() + 1}/${kst.getUTCDate()}(${WEEKDAYS[kst.getUTCDay()]})`;
-  return `${year === contextYear ? '' : `${year}/`}${date} ${two(kst.getUTCHours())}:${two(kst.getUTCMinutes())} KST`;
+  return `${year === contextYear ? '' : `${year}/`}${date} ${two(kst.getUTCHours())}:${two(kst.getUTCMinutes())}\u00a0KST`;
 }
 
 /** The year a target window starts in, the context formatKstTime leaves out: '2026-11-24' gives 2026. */
@@ -410,7 +413,7 @@ export function targetLine(horizon: Horizon, target: HorizonHistory['targetWindo
   const exchange = ownLabel(EXCHANGE_LABELS, target.exchange) ?? target.exchange;
   const line = horizon === 'day'
     ? `대상: ${formatSessionDate(target.start)} ${exchange} 종가(전일 종가 대비)`
-    : `대상: ${formatSessionDate(target.start)}~${formatSessionDate(target.end)} ${exchange} 5거래일 · 화면 아래 '다음 주 참고 기간'과 다름`;
+    : `대상: ${formatSessionDate(target.start)}~${formatSessionDate(target.end)} ${exchange} 5거래일 · '다음 주 참고 기간'(달력의 월~금)과 세는 방법이 다름`;
   return target.basis === 'weekdays_only' ? `${line} · ${WEEKDAYS_ONLY_NOTE}` : line;
 }
 

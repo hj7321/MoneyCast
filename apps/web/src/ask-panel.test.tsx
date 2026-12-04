@@ -497,7 +497,7 @@ test('an AI answer shows its label, the text, its evidence links with source and
   const meta = texts(evidence, 'li > span');
   assert.deepEqual(meta, [askEvidenceMeta(ARTICLE_EVIDENCE, kstYear()), askEvidenceMeta(CASE_EVIDENCE, kstYear())]);
   // An article gives its KST time; a past case gives its session date only.
-  assert.match(meta[0]!, /^publisher\.example\.test · .+ KST$/);
+  assert.match(meta[0]!, /^publisher\.example\.test · .+\u00a0KST$/);
   assert.equal(meta[1], 'Example News · 10/1(목)');
   assert.deepEqual(texts(turn, '.ask-limits li'), reply.limits);
   assert.deepEqual(texts(turn, '.ask-state'), []);

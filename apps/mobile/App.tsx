@@ -122,7 +122,7 @@ function UsageHelp({ feature }: { feature: Tab }) {
   ] : [
     { title: '기업과 시장을 확인해요', body: '회사명이나 종목 코드로 검색하고 상장 시장까지 확인해 선택하세요. 비슷한 이름의 회사나 다른 시장의 종목과 혼동하지 않도록 해요.' },
     { title: '기사의 근거를 읽어요', body: '뉴스가 연결되면 제목, 매체, 게시 시각과 긍정·부정·중립 분류의 근거를 살펴보세요. 뉴스 화면의 각 기사를 누르면 원문을 확인할 수 있어요.' },
-    { title: '불확실성을 함께 살펴요', body: '기준 시각과 대상 주간을 확인하세요. 최근 7일의 기사 수와 상충 여부에 따라 근거 수준이 달라지고, 뉴스가 적거나 오래되거나 서로 충돌하면 판단을 유보해요.' },
+    { title: '불확실성을 함께 살펴요', body: '기준 시각과 ‘다음 주 참고 기간’을 확인하세요. 최근 7일의 기사 수와 상충 여부에 따라 근거 수준이 달라지고, 뉴스가 적거나 오래되거나 서로 충돌하면 판단을 유보해요.' },
   ];
   const focusTitle = () => {
     const node = findNodeHandle(titleRef.current);
@@ -158,10 +158,10 @@ function UsageHelp({ feature }: { feature: Tab }) {
               <Text accessibilityRole="header" style={styles.helpNoticeTitle}>{calculator ? '계산 가정을 확인하세요' : '실제 뉴스 연결과 투자 유의 사항'}</Text>
               <Text style={styles.helpNoticeBody}>{calculator
                 ? '월 수익률은 (1 + 연 수익률 / 100)^(1/12) − 1로 변환하며, 월 복리·월말 납입으로 계산해요. 계산 중에는 반올림하지 않고 표시할 때 원 단위로 반올림해요.'
-                : '실제 뉴스는 제공자 연동 후 표시돼요. 연동 대기 중에는 기사나 방향 전망을 만들어 보여주지 않아요. 서버 연결이나 제공자 설정이 필요하면 뉴스 화면에 안내해요.'}</Text>
+                : '실제 뉴스는 제공자 연동 후 표시돼요. 연동 대기 중에는 기사나 분석 결과를 만들어 보여주지 않아요. 서버 연결이나 제공자 설정이 필요하면 뉴스 화면에 안내해요.'}</Text>
               <Text style={styles.helpNoticeBody}>{calculator
                 ? '세금·수수료는 반영하지 않아요. 물가상승은 켠 경우 목표 금액에만 가정으로 반영해요. 수익률은 입력한 가정이며 실제 수익을 보장하지 않아요. 원금 손실이 발생할 수 있어요.'
-                : '근거 수준은 예측 정확도가 아니에요. 뉴스는 미래 주가의 원인이나 방향을 증명하지 않으며, 이 정보는 개인 맞춤형 매수·매도 지시가 아니에요. 투자에는 원금 손실 위험이 있어요.'}</Text>
+                : '근거 수준은 전망이 맞을지를 나타내지 않아요. 뉴스는 미래 주가의 원인이나 방향을 증명하지 않으며, 이 정보는 매수·매도 지시나 권유가 아니에요. 투자에는 원금 손실 위험이 있어요.'}</Text>
             </View>
           </ScrollView>
           <View style={styles.helpFooter}><Pressable accessibilityRole="button" onPress={() => setVisible(false)}
@@ -581,7 +581,7 @@ function CalculatorScreen() {
 
     {projection ? <>
       <View style={styles.resultCard} accessibilityLiveRegion="polite">
-        <View style={styles.rowBetween}><Text style={styles.resultLabel}>{formatDurationMonths(projection.months)} 후 예상 자산</Text><Text style={styles.resultPill}>MY FORECAST</Text></View>
+        <View style={styles.rowBetween}><Text style={styles.resultLabel}>{formatDurationMonths(projection.months)} 후 예상 자산</Text><Text style={styles.resultPill}>MY PLAN</Text></View>
         <Text style={styles.resultAmount}>{formatCompactKRW(projection.finalBalance)}</Text>
         <Text style={styles.resultExact}>{formatKRW(projection.finalBalance)}</Text>
         <View style={styles.resultDivider} />
@@ -629,7 +629,8 @@ function CompanyOption({ company, selected, onPress }: { company: Company; selec
   </Pressable>;
 }
 
-const formatNewsTime = (value: string) => `${new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} KST`;
+/** The no-break space keeps KST on the line of its time on a narrow phone. */
+const formatNewsTime = (value: string) => `${new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}\u00a0KST`;
 function newsLanguageLabel(code: string) {
   const labels: Record<string, string> = { ko: '한국어', en: '영어', ja: '일본어', zh: '중국어', de: '독일어', fr: '프랑스어', es: '스페인어' };
   return labels[code.toLowerCase()] || code;
@@ -762,7 +763,7 @@ function NewsScreen({ active }: { active: boolean }) {
                 <Text style={styles.tiny}>다음 주 참고 기간: {shown.period.start} ~ {shown.period.end}</Text>
                 {shown.cachedUntil ? <Text style={styles.tiny}>서버 캐시 만료: {formatNewsTime(shown.cachedUntil)} · 그전에는 저장된 결과를 다시 보여줄 수 있습니다.</Text> : null}
                 <Text style={styles.tiny}>근거 수준: {({ none: '없음', low: '낮음', moderate: '보통' })[shown.evidence]} · 뉴스 {related.length}건{unrelated.length ? ` · 관련성 낮음 ${unrelated.length}건` : ''}</Text>
-                <Text style={styles.tiny}>근거 수준은 최근 7일의 기사 수와 상충 여부를 기준으로 하며, 예측 정확도가 아닙니다.</Text>
+                <Text style={styles.tiny}>근거 수준은 기사 수와 긍정·부정 분류가 엇갈리는지에 따른 표시이며, 전망이 맞을지를 나타내지 않습니다.</Text>
                 <Text style={styles.tiny}>제공자: {shown.provider ?? '미설정'} · 분석 버전 {shown.analysisVersion}</Text>
                 {shown.sources ? <Text style={styles.tiny}>출처 상태: {shown.sources.map(source => `${source.label} ${({ ok: `정상 ${source.articleCount}건`, empty: '기사 없음', skipped: '예약 수집 때만 조회', not_configured: '미설정', rate_limited: '호출 제한', error: '실패' })[source.status]}`).join(' · ')}</Text> : null}
                 {shown.ai ? <Text style={styles.tiny}>AI 판단: {shown.ai.providers.map(model => `${model.label} ${aiLabels[model.status]}${model.status === 'ok' ? ` ${model.judgedCount}건` : ''}`).join(' · ')}{shown.ai.unrelatedCount > 0 ? ` · 관련성 낮은 기사 ${shown.ai.unrelatedCount}건은 목록 아래에 접어 둠` : ''}</Text> : null}
@@ -788,7 +789,7 @@ function NewsScreen({ active }: { active: boolean }) {
     </View>
     <View style={styles.assumptions}><Text style={styles.assumptionsTitle}>투자 전, 꼭 읽어 주세요</Text>
       <Text style={styles.assumptionsText}>뉴스의 긍정·부정 분류는 주가의 원인이나 미래 방향을 증명하지 않습니다. 기사 수가 적거나 오래되었거나 내용이 상충하면 판단을 유보합니다.</Text>
-      <Text style={styles.assumptionsText}>이 정보는 개인 맞춤형 매수·매도 지시가 아닙니다. 투자에는 원금 손실 위험이 있으며 결정과 책임은 투자자 본인에게 있습니다. 대상 주간은 다음 달력 주의 월~금이며 거래소 휴장일은 반영하지 않습니다.</Text>
+      <Text style={styles.assumptionsText}>이 정보는 매수·매도 지시나 권유가 아닙니다. 투자에는 원금 손실 위험이 있으며 결정과 책임은 투자자 본인에게 있습니다. 화면의 ‘다음 주 참고 기간’은 서울 기준 다음 달력 주의 월~금이며 거래소 휴장일은 반영하지 않습니다.</Text>
     </View>
   </ScrollView>;
 }
