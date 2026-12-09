@@ -141,7 +141,7 @@ test('property: the entry price time is never earlier than the article time plus
   const next = random(42);
   const ranges: Array<[Exchange, number, number]> = [
     ['NASDAQ', at('2023-01-01T00:00:00Z'), at('2027-12-31T00:00:00Z')],
-    ['KRX', at('2023-01-01T00:00:00Z'), at('2026-12-31T00:00:00Z')],
+    ['KRX', at('2023-01-01T00:00:00Z'), at('2027-12-31T00:00:00Z')],
   ];
   let checked = 0;
   for (const [exchange, from, to] of ranges) {
@@ -241,7 +241,9 @@ test('fewer than fifty valid prior returns gives no direction label', () => {
 
 test('articles outside calendar coverage are excluded as calendar_unverified', () => {
   assert.equal(usCase('2022-12-30T17:00:00Z').reason, 'calendar_unverified');
-  const kr = caseOutcome({ exchange: 'KRX', publishedAtMs: at('2026-12-28T02:00:00Z'), bars: KR, benchmarkBars: KODEX, nowMs: LATE });
+  // Five KRX sessions after 2027-12-28 run past the table's end (2027-12-31) into 2028.
+  const kr = caseOutcome({ exchange: 'KRX', publishedAtMs: at('2027-12-28T02:00:00Z'), bars: KR, benchmarkBars: KODEX,
+    nowMs: at('2028-06-30T00:00:00Z') });
   assert.deepEqual([kr.status, kr.reason, kr.entryAtMs], ['excluded', 'calendar_unverified', null]);
 });
 
@@ -277,8 +279,9 @@ test('weekly sample: Monday open to Friday close after Sunday 23:50 UTC, labelle
   assert.deepEqual([gap.status, gap.reason, gap.label], ['excluded', 'benchmark_gap', null]);
   assert.ok(gap.r !== null);
   assert.equal(weeklyOutcome({ exchange: 'NASDAQ', weekAsOfMs: asOf, bars: US, benchmarkBars: SPY, nowMs: at('2026-11-12T00:00:00Z') }).status, 'pending');
-  assert.equal(weeklyOutcome({ exchange: 'KRX', weekAsOfMs: at('2026-12-27T23:50:00Z'), bars: KR, benchmarkBars: KODEX, nowMs: LATE }).reason,
-    'calendar_unverified');
+  // The week after Sunday 2027-12-26 reaches 2028, past the KRX table.
+  assert.equal(weeklyOutcome({ exchange: 'KRX', weekAsOfMs: at('2027-12-26T23:50:00Z'), bars: KR, benchmarkBars: KODEX,
+    nowMs: at('2028-06-30T00:00:00Z') }).reason, 'calendar_unverified');
 });
 
 test('next trading day: close over previous close, market-relative, with the open-to-close move alongside', () => {
@@ -313,8 +316,8 @@ test('next trading day skips holidays for the base close and excludes gaps, jump
   assert.ok(gap.r !== null);
   const noOpen = nextDayOutcome({ ...input, openAvailable: false });
   assert.deepEqual([noOpen.status, noOpen.intraday], ['complete', null]);
-  assert.equal(nextDayOutcome({ ...input, sessionDate: '2027-01-04', exchange: 'KRX', bars: KR, benchmarkBars: KODEX }).reason,
-    'calendar_unverified');
+  assert.equal(nextDayOutcome({ ...input, sessionDate: '2028-01-03', exchange: 'KRX', bars: KR, benchmarkBars: KODEX,
+    nowMs: at('2028-06-30T00:00:00Z') }).reason, 'calendar_unverified');
   assert.throws(() => nextDayOutcome({ ...input, sessionDate: '2026-11-26' }), RangeError);
 });
 

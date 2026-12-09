@@ -505,9 +505,9 @@ test('crossCheckCalendar reports holidays with data, weekdays without data and d
   assert.deepEqual([kr.expected, kr.observed], [4, 5]);
   assert.deepEqual(kr.missing.items, ['2025-10-01']);
   assert.deepEqual(kr.extra.items, ['2025-10-03', '2025-10-04']);
-  const edge = crossCheckCalendar('KRX', ['2026-12-30', '2027-01-04'], '2026-12-29', '2027-01-05');
-  assert.deepEqual(edge.unverified.items, ['2027-01-04']);
-  assert.deepEqual(edge.missing.items, ['2026-12-29']);
+  const edge = crossCheckCalendar('KRX', ['2027-12-30', '2028-01-03'], '2027-12-29', '2028-01-04');
+  assert.deepEqual(edge.unverified.items, ['2028-01-03']);
+  assert.deepEqual(edge.missing.items, ['2027-12-29']);
   const us = crossCheckCalendar('NASDAQ', ['2026-11-25', '2026-11-26', '2026-11-27'], '2026-11-25', '2026-11-27');
   assert.deepEqual([us.missing.count, us.extra.items], [0, ['2026-11-26']]);
 });
