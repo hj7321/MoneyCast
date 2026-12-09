@@ -574,7 +574,8 @@ export const HISTORY_DISCLAIMER = '상승·하락 전망은 뉴스와 과거 사
 export const HISTORY_SHARE_LABEL = '과거 상승 비중(미래 확률 아님)';
 export const DIFFERENT_HORIZONS_NOTE = '두 전망은 보는 기간과 쓰는 뉴스가 달라 서로 다를 수 있습니다.';
 export const STATS_NOT_PUBLIC_MESSAGE = '과거 사례 통계는 데이터 이용 허가 확인 뒤 공개';
-export const NO_OVERNIGHT_NEWS_MESSAGE = '판단 유보 · 밤사이 새 뉴스 없음';
+/** Day card for no_overnight_news: no positive or negative related article overnight, and not all neutral (none, or some not classified yet). */
+export const NO_OVERNIGHT_NEWS_MESSAGE = '판단 유보 · 밤사이 분류된 새 뉴스 없음';
 /** Day card when the overnight window had related articles and every one was neutral. */
 export const NEUTRAL_OVERNIGHT_NEWS_MESSAGE = '판단 유보 · 밤사이 뉴스는 방향이 뚜렷하지 않음';
 /** Day card when the analysis on screen was made before the overnight window opened (not_checked). */
@@ -614,7 +615,7 @@ export function integrationMessage(note: IntegrationNote, horizon: Horizon): str
 export function overnightSummaryText(result: OvernightSignal): string {
   switch (result.reason) {
     case 'not_checked': return '밤사이 뉴스 아직 확인 전';
-    case 'no_overnight_news': return '밤사이 새 뉴스 없음';
+    case 'no_overnight_news': return '밤사이 분류된 새 뉴스 없음';
     case 'all_neutral': return '밤사이 뉴스는 방향이 뚜렷하지 않음';
     case 'conflicting': return '밤사이 긍정·부정 기사가 섞임';
     case 'one_direction':

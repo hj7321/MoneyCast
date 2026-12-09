@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { companies, searchCompanies, INVESTMENT_NOTICE, type AiProviderState, type Company, type NewsAnalysis, type NewsArticle, type NewsSourceState } from '@moneycast/core';
+import { companies, searchCompanies, CURRENT_ANALYSIS_TITLE, INVESTMENT_NOTICE, type AiProviderState, type Company, type NewsAnalysis, type NewsArticle, type NewsSourceState } from '@moneycast/core';
 import { Icon } from './icons';
 import { CompanyAvatar } from './CompanyAvatar';
 import { loadCachedNews, peekCachedNews, peekLastGoodNews } from './news-cache';
@@ -176,7 +176,7 @@ export function NewsPanel() {
               : shown ? <>
                 {showHistory && <HistoryInsight key={shown.company.id} analysis={shown}/>}
                 {stale && <div className="stale-banner" role="status"><strong>이전 결과</strong><p>새 기사를 불러오지 못해 {formatTime(stale.asOf)} 기준 결과({elapsedLabel(stale.asOf)})를 보여드립니다.{stale.reason ? ` ${stale.reason}` : ''}</p><button className="stale-retry" onClick={() => setRetry(n => n + 1)} disabled={refreshDisabled}>다시 시도</button></div>}
-                <div className="evidence-summary"><span className={`status-badge ${shown.status === 'insufficient' ? 'orange' : ''}`}>{shown.status === 'insufficient' ? '근거 부족 · 판단 유보' : '뉴스 참고 · 불확실성 존재'}</span><h3>{shown.summary}</h3><p>근거 수준: {shown.evidence === 'moderate' ? '보통' : shown.evidence === 'low' ? '낮음' : '없음'} · 기사 {related.length}건{unrelated.length ? ` · 관련성 낮음 ${unrelated.length}건` : ''}</p>
+                <div className="evidence-summary">{showHistory && <span className="eyebrow">{CURRENT_ANALYSIS_TITLE}</span>}<span className={`status-badge ${shown.status === 'insufficient' ? 'orange' : ''}`}>{shown.status === 'insufficient' ? '근거 부족 · 판단 유보' : '뉴스 참고 · 불확실성 존재'}</span><h3>{shown.summary}</h3><p>근거 수준: {shown.evidence === 'moderate' ? '보통' : shown.evidence === 'low' ? '낮음' : '없음'} · 기사 {related.length}건{unrelated.length ? ` · 관련성 낮음 ${unrelated.length}건` : ''}</p>
                   {shown.sources && <p className="source-status">출처 상태: {shown.sources.map(sourceStatusLabel).join(' · ')}</p>}
                   {shown.ai && <p className="source-status">AI 판단: {shown.ai.providers.map(aiStatusLabel).join(' · ')}{shown.ai.unrelatedCount > 0 ? ` · 관련성 낮은 기사 ${shown.ai.unrelatedCount}건은 아래에 접어 둠` : ''}</p>}</div>
                 <FactorGrid analysis={shown} onEvidence={id => {
@@ -200,8 +200,8 @@ export function NewsPanel() {
           <span>다음 주 참고 기간: {shown.period.start} ~ {shown.period.end}</span>
           {shown.cachedUntil && !stale && <span>캐시 만료: {formatTime(shown.cachedUntil)} · 정상 뉴스는 최대 6시간 재사용하며, 이 시각 전에는 저장된 결과를 보여줍니다.</span>}
           <span>출처: {shown.provider || '미연결'} · {shown.analysisVersion}</span>
-          <span>근거 수준은 최근 7일의 기사 수·분류 상충 여부에 따른 표시이며 예측 정확도가 아닙니다.</span>
-          <span>주간은 달력상 월~금이며 거래소 휴장일은 반영하지 않습니다.</span>
+          <span>근거 수준은 기사 수와 긍정·부정 분류가 엇갈리는지에 따른 표시이며, 전망이 맞을지를 나타내지 않습니다.</span>
+          <span>다음 주 참고 기간은 달력상 월~금이며 거래소 휴장일을 반영하지 않습니다.{showHistory ? ' 위 전망 카드의 날짜는 거래소 거래일로 따로 셉니다.' : ''}</span>
         </div>}
       </section>
       {showAsk && <AskPanel key={shown.company.id} analysis={shown}/>}

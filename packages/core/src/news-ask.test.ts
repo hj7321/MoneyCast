@@ -143,9 +143,9 @@ test('invalid input codes map to the fixed texts; a request the client should ne
 });
 
 test('times are Korean wall-clock time: an article by its instant, a past case by its date', () => {
-  assert.equal(askNewsTimeLine('2026-11-27T00:30:00.000Z', 2026), '뉴스 기준 11/27(금) 09:30 KST');
-  assert.equal(askNewsTimeLine('2026-11-27T00:30:00.000Z', 2025), '뉴스 기준 2026/11/27(금) 09:30 KST');
-  assert.equal(askEvidenceMeta(ARTICLE, 2026), '연합뉴스 · 11/27(금) 09:30 KST');
+  assert.equal(askNewsTimeLine('2026-11-27T00:30:00.000Z', 2026), '뉴스 기준 11/27(금) 09:30\u00a0KST');
+  assert.equal(askNewsTimeLine('2026-11-27T00:30:00.000Z', 2025), '뉴스 기준 2026/11/27(금) 09:30\u00a0KST');
+  assert.equal(askEvidenceMeta(ARTICLE, 2026), '연합뉴스 · 11/27(금) 09:30\u00a0KST');
   assert.equal(askEvidenceMeta(CASE, 2026), 'Example News · 10/1(목)');
 });
 

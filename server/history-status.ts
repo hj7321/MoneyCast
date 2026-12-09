@@ -542,7 +542,7 @@ function deriveWarnings(s: StatusParts, nowMs: number): StatusWarning[] {
   if (files.every(file => file.state === 'missing')) {
     add('warn', 'nothing_stored', '아직 실행 기록이 없습니다.',
       '배포 뒤 첫 예약 실행(08시대 장부 단계나 15시대 전체 작업) 전이면 정상입니다. 그 뒤에도 같으면 Vercel 환경변수 HISTORY_INSIGHTS가 '
-      + 'collect인지(값을 바꾼 뒤에는 다시 배포해야 적용됨), 이 토큰이 이 프로젝트 Blob 스토어의 것인지 확인하세요.');
+      + 'collect나 on인지(값을 바꾼 뒤에는 다시 배포해야 적용됨), 이 토큰이 이 프로젝트 Blob 스토어의 것인지 확인하세요.');
     return out;
   }
   const failed = [

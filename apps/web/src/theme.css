@@ -379,6 +379,8 @@ button, .news-promo { transition: transform .17s; }
 .history-insight { margin: 22px 0 18px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
 .history-insight > * + * { margin-top: 12px; }
 .history-insight-title { color: var(--text-primary); font-size: 17px; line-height: 1.6; }
+/* The ① title NewsPanel puts above the existing summary while the outlook is shown: its own line, not glued to the badge. */
+.evidence-summary > .eyebrow { display: block; margin-bottom: 8px; }
 .history-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .history-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; min-width: 0; margin: 0; padding: 14px 16px; border: 1px solid var(--line-secondary); border-radius: 10px; background: var(--surface-secondary); background-image: var(--panel-gradient); color: var(--text-primary); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .history-card:hover { border-color: var(--line-featured); }
