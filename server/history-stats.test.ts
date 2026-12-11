@@ -590,6 +590,11 @@ test('gated statuses carry no statistics, and stale prices close the verdict', (
   assert.equal(priceLagSessions('NASDAQ', '2026-10-30', NOW), 0);
   assert.equal(priceLagSessions('NASDAQ', '2026-10-15', NOW), 11);
   assert.equal(priceLagSessions('NASDAQ', '2026-10-27', NOW), 3);
+  // The lag needs 11 sessions after the last price date: the 2027 KRX rows cover the 2026 year end, and a year later the
+  // 2027-12-16 run after the 15:30 KST close can no longer tell, so the 2028 rows are due before it.
+  assert.equal(priceLagSessions('KRX', '2026-12-15', Date.parse('2026-12-16T06:40:00Z')), 1);
+  assert.equal(priceLagSessions('KRX', '2027-12-15', Date.parse('2027-12-16T06:10:00Z')), 0);
+  assert.equal(priceLagSessions('KRX', '2027-12-15', Date.parse('2027-12-16T06:40:00Z')), null);
   // Weekly outcomes that clearly support the positive side, so only staleness can close the verdict.
   const alternate = (index: number): WeekKind => index % 2 === 0 ? 'positive' : 'none';
   const real = sourceFor(PRICES, NOW);

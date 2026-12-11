@@ -282,12 +282,13 @@ test('target and news windows are computed at request time and match the market 
   const session = await windows('krx:005380');
   assert.deepEqual([session.day.start, session.day.end, session.day.phase], ['2026-11-24', '2026-11-24', 'in_session']);
   assert.deepEqual([session.week.start, session.week.end, session.week.phase], ['2026-11-25', '2026-12-01', 'in_session']);
-  clock.now = Date.parse('2026-12-30T07:00:00Z');
+  clock.now = Date.parse('2027-12-30T07:00:00Z');
   const yearEnd = await windows('krx:005930');
   assert.equal(yearEnd.day.basis, 'weekdays_only');
   assert.equal(yearEnd.week.basis, 'weekdays_only');
   // Every company at several clocks: exactly what the calendar computes for that instant.
-  for (const at of ['2026-11-23T10:00:00Z', '2026-11-24T00:30:00Z', '2026-11-27T19:00:00Z', '2026-12-30T07:00:00Z', '2026-11-22T03:00:00Z']) {
+  for (const at of ['2026-11-23T10:00:00Z', '2026-11-24T00:30:00Z', '2026-11-27T19:00:00Z', '2026-12-30T07:00:00Z', '2027-12-30T07:00:00Z',
+    '2026-11-22T03:00:00Z']) {
     clock.now = Date.parse(at);
     for (const item of companies) {
       const exchange = item.region === 'KR' ? 'KRX' : 'NASDAQ';
@@ -308,7 +309,7 @@ test('the CDN lifetime ends at the next open or close, between 30 s and an hour'
   assert.equal(historyCdnCacheControl('KRX', Date.parse('2026-11-24T06:30:00Z') - 1), `public, s-maxage=${HISTORY_CDN_MIN_SECONDS}`);
   assert.equal(historyCdnCacheControl('NASDAQ', Date.parse('2026-11-23T14:00:00Z')), 'public, s-maxage=1800');
   assert.equal(historyCdnCacheControl('NASDAQ', Date.parse('2026-11-23T20:30:00Z')), 'public, s-maxage=1800', 'half an hour before the close');
-  assert.equal(historyCdnCacheControl('KRX', Date.parse('2026-12-30T07:00:00Z')), `public, s-maxage=${HISTORY_CDN_MAX_SECONDS}`, 'weekdays_only basis');
+  assert.equal(historyCdnCacheControl('KRX', Date.parse('2027-12-30T07:00:00Z')), `public, s-maxage=${HISTORY_CDN_MAX_SECONDS}`, 'weekdays_only basis');
   // After a close the lifetime runs to the next open: the local midnight on the way only turns after_close into
   // before_open, which the screen does not tell apart (same dates, same news window, not in session).
   const lateKrx = Date.parse('2026-11-23T14:30:00Z');
@@ -611,13 +612,14 @@ test('buildCompanyHistory: windows from nowMs, statistics only for a public mark
 // --- review: a week window on its own basis --------------------------------------------------------
 
 test('CDN lifetime when the week falls back to weekdays_only while the day keeps the table: the earlier boundary ends it', async () => {
-  // KRX 2026-12-24 after the close: the day target is 12-28 (12-25 is a holiday), but five sessions from 12-28 run past
-  // the table's end (2026-12-31), so the week counts weekdays only, where 12-25 opens at 09:00 KST and moves the week.
-  const morning = Date.parse('2026-12-24T23:15:00Z');
+  // KRX 2027-12-24 after the close: the day target is 12-28 (12-27 is the Christmas substitute holiday), but five sessions
+  // from 12-28 run past the table's end (2027-12-31), so the week counts weekdays only, where 12-27 opens at 09:00 KST and
+  // moves the week.
+  const morning = Date.parse('2027-12-26T23:15:00Z');
   assert.equal(dayTargetWindow('KRX', morning).targetWindow.basis, 'exchange_calendar');
   assert.equal(weekTargetWindow('KRX', morning).basis, 'weekdays_only');
-  const weekdayOpen = Date.parse('2026-12-25T00:00:00Z');
-  assert.deepEqual([weekTargetWindow('KRX', weekdayOpen).start, weekTargetWindow('KRX', weekdayOpen + 1).start], ['2026-12-25', '2026-12-28']);
+  const weekdayOpen = Date.parse('2027-12-27T00:00:00Z');
+  assert.deepEqual([weekTargetWindow('KRX', weekdayOpen).start, weekTargetWindow('KRX', weekdayOpen + 1).start], ['2027-12-27', '2027-12-28']);
   assert.equal(historyCdnCacheControl('KRX', morning), 'public, s-maxage=2700', 'until the weekday open, not the 12-28 one');
   assert.equal(historyCdnCacheControl('KRX', weekdayOpen - 20_000), `public, s-maxage=${HISTORY_CDN_MIN_SECONDS}`);
   assert.equal(historyCdnCacheControl('KRX', weekdayOpen), `public, s-maxage=${HISTORY_CDN_MIN_SECONDS}`);
@@ -625,8 +627,9 @@ test('CDN lifetime when the week falls back to weekdays_only while the day keeps
   const { serve, clock } = setup('');
   clock.now = morning;
   assert.equal((await serve.answer(company('krx:000660'))).cdnCacheControl, 'public, s-maxage=2700', 'through the serve too');
-  // Around the year end on both exchanges, at sweep steps and at every open and close of either basis: what the screen
-  // reads (dates, bases, the news window, whether a session is open) holds for every lifetime above the minimum.
+  // Around the last two year ends (the table's own end included) on both exchanges, at sweep steps and at every open and
+  // close of either basis: what the screen reads (dates, bases, the news window, whether a session is open) holds for every
+  // lifetime above the minimum.
   const shown = (exchange: Exchange, at: number) => {
     const { targetWindow: { phase: dayPhase, ...day }, newsWindow } = dayTargetWindow(exchange, at);
     const { phase: weekPhase, ...week } = weekTargetWindow(exchange, at);
@@ -638,16 +641,18 @@ test('CDN lifetime when the week falls back to weekdays_only while the day keeps
     if (seconds === HISTORY_CDN_MIN_SECONDS) return;
     assert.deepEqual(shown(exchange, at + seconds * 1000 - 1), shown(exchange, at), `${exchange} ${new Date(at).toISOString()}`);
   };
-  for (let at = Date.parse('2026-12-18T00:00:00Z'); at < Date.parse('2027-01-08T00:00:00Z'); at += 17 * MIN) {
-    for (const exchange of ['KRX', 'NASDAQ'] as const) holds(exchange, at);
-  }
-  for (const exchange of ['KRX', 'NASDAQ'] as const) {
-    for (let date = '2026-12-18'; date <= '2027-01-08'; date = addDays(date, 1)) {
-      for (const basis of ['exchange_calendar', 'weekdays_only'] as const) {
-        const session = sessionOn(exchange, date, basis);
-        if (!session || session === CALENDAR_UNVERIFIED) continue;
-        for (const edge of [session.openMs, session.closeMs]) {
-          for (const at of [edge - HOUR, edge - 1_001, edge - 1, edge, edge + 1]) holds(exchange, at);
+  for (const [from, to] of [['2026-12-18', '2027-01-08'], ['2027-12-18', '2028-01-08']]) {
+    for (let at = Date.parse(`${from}T00:00:00Z`); at < Date.parse(`${to}T00:00:00Z`); at += 17 * MIN) {
+      for (const exchange of ['KRX', 'NASDAQ'] as const) holds(exchange, at);
+    }
+    for (const exchange of ['KRX', 'NASDAQ'] as const) {
+      for (let date = from!; date <= to!; date = addDays(date, 1)) {
+        for (const basis of ['exchange_calendar', 'weekdays_only'] as const) {
+          const session = sessionOn(exchange, date, basis);
+          if (!session || session === CALENDAR_UNVERIFIED) continue;
+          for (const edge of [session.openMs, session.closeMs]) {
+            for (const at of [edge - HOUR, edge - 1_001, edge - 1, edge, edge + 1]) holds(exchange, at);
+          }
         }
       }
     }
