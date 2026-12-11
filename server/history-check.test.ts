@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { companies } from '@moneycast/core';
 import {
   buildPlan, CAPS, compareOpenClose, createBudget, createRedactor, crossCheckCalendar, deriveDates, etTime, extractArticles, extractXmlError,
-  fscDate, fscItems, fscQuery, isKospi200Name, marketauxNewsParams, parseArgs, parseFscBody, parseNum, pickSplit, runHistoryCheck,
+  fscDate, fscItems, fscQuery, isKospi200Name, marketauxNewsParams, massiveBars, parseArgs, parseFscBody, parseNum, pickSplit, runHistoryCheck,
   secretForms, summarizeDividends, summarizeFscSeries, summarizeSplits, summarizeMarketaux, summarizeMassiveAggs, verifyKrEntity,
   type HistoryCheckDeps, type MarketauxQueryResult,
 } from './history-check.js';
@@ -786,4 +786,26 @@ test('provider text reaches the console without control or direction-override ch
   await runHistoryCheck(h.deps, { live: true, only: ['fsc'] });
   assert.ok(h.lines.some(line => line.startsWith('[금융위] 지수 이름(F6)') && line.includes('KOSPI')));
   assert.ok(h.lines.every(line => !line.includes(esc) && !line.includes(rlo)));
+});
+
+test('the check tool dates 23/5 bars (stamped 21:00 ET the evening before) by their session', () => {
+  // t values of the AAPL response received 2026-12-09 19:15 UTC (D-6); the prices are synthetic.
+  const observed = [1796014800000, 1796101200000, 1796187600000, 1796274000000, 1796360400000, 1796608800000, 1796695200000];
+  const rows = observed.map((t, index) => ({ o: 100 + index, h: 110 + index, l: 90 + index, c: 101 + index, v: 1000, vw: 100, n: 10, t }));
+  const summary = summarizeMassiveAggs(rows);
+  assert.deepEqual(summary.etClockTimes, { '00:00:00': 5, '21:00:00': 2 });
+  assert.deepEqual([summary.firstDate, summary.lastDate, summary.weekendDates.count], ['2026-11-30', '2026-12-08', 0]);
+  const bars = massiveBars(rows);
+  const crossed = crossCheckCalendar('NASDAQ', bars.map(bar => bar.date), '2026-11-30', '2026-12-08');
+  assert.deepEqual([crossed.missing.count, crossed.extra.count], [0, 0]);
+  // The open/close check pairs the open-close endpoint's 2026-12-07 values with the bar stamped Sunday 21:00 ET.
+  const monday = bars.find(bar => bar.date === '2026-12-07')!;
+  assert.equal(monday.t, zonedTimeToUtc('2026-12-06', '21:00', 'America/New_York'));
+  const paired = compareOpenClose(monday, { from: '2026-12-07', open: monday.o, close: monday.c, preMarket: 99 });
+  assert.deepEqual([paired.openEqualsOfficial, paired.closeEqualsOfficial, paired.openEqualsPreMarket], [true, true, false]);
+  // A stamp in neither form keeps its ET date, so the clock histogram still shows it; a year past 9999 never throws.
+  assert.equal(massiveBars([{ ...rows[0], t: zonedTimeToUtc('2026-12-06', '04:00', 'America/New_York') }])[0]!.date, '2026-12-06');
+  const micro = massiveBars([{ ...rows[0], t: zonedTimeToUtc('2026-12-06', '21:00', 'America/New_York') * 1000 }]);
+  assert.equal(micro.length, 1);
+  assert.ok(!/^\d{4}-\d{2}-\d{2}$/.test(micro[0]!.date), micro[0]!.date);
 });
