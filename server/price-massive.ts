@@ -9,11 +9,14 @@
 //   only when it can end by the caller's deadline;
 // - 401 and 429 stop the instance for the rest of the run (403 does not);
 // - the response must name the requested ticker and be adjusted; every bar's t
-//   must be exactly 00:00 ET of its session date, and a weekend or holiday bar
-//   rejects the whole response;
+//   must be exactly 00:00 ET of its session date (the only form before Nasdaq's
+//   23/5 trading) or exactly 21:00 ET of the calendar day before it (the start
+//   of that session's 23/5 trading day, seen from the 2026-12-07 session on);
+//   any other t, or a bar whose session date is a weekend or holiday, rejects
+//   the whole response;
 // - adjClose = close: the series is the provider's split-adjusted one.
 
-import { CALENDAR_UNVERIFIED, inCoverage, localDate, sessionOn, zonedTimeToUtc } from './market-calendar.js';
+import { addDays, CALENDAR_UNVERIFIED, inCoverage, localDate, sessionOn, zonedTimeToUtc, type Exchange } from './market-calendar.js';
 import type { FetchedBar, PriceBarFlag, PriceFetchCode, PriceFetchRequest, PriceFetchResult, PriceProvider, PriceProviderDeps } from './price-provider.js';
 import { codeToken, createRedactor, createRequestGate, finite, instant, isRecord, keyedGet, unsafeNetworkEnv } from './price-wire.js';
 
@@ -31,6 +34,19 @@ const TICKER = /^[A-Z][A-Z0-9.]{0,9}$/;
 type Counts = PriceFetchResult['counts'];
 function emptyCounts(): Counts {
   return { rows: 0, kept: 0, otherCodes: 0, nonSession: 0, unverifiedDate: 0, notClosed: 0, outsideValidity: 0, malformed: 0, duplicates: 0, flagged: 0 };
+}
+
+/**
+ * The session date a daily bar's t stands for, or null for any other t: exactly 00:00 ET of that date, or exactly
+ * 21:00 ET of the calendar day before it. From the 2026-12-07 session on, Massive stamps a bar at the start of its
+ * 23/5 trading day (first seen in standard time; daylight time is assumed to keep 21:00 on the wall clock).
+ */
+export function massiveSessionDate(exchange: Exchange, t: number): string | null {
+  const local = localDate(exchange, t);
+  if (!DATE.test(local)) return null; // a year outside 1000-9999, e.g. a t in microseconds
+  if (t === zonedTimeToUtc(local, '00:00', 'America/New_York')) return local;
+  if (t === zonedTimeToUtc(local, '21:00', 'America/New_York')) return addDays(local, 1);
+  return null;
 }
 
 /** The request URL (no key: the key goes only in the Authorization header). */
@@ -103,8 +119,8 @@ export function createMassivePriceProvider(env: Readonly<Record<string, string |
       if (!isRecord(row)) { counts.malformed += 1; continue; }
       const t = instant(row.t);
       if (t === null) return done('bad_timestamp');
-      const date = localDate(identity.exchange, t);
-      if (t !== zonedTimeToUtc(date, '00:00', 'America/New_York')) return done('bad_timestamp');
+      const date = massiveSessionDate(identity.exchange, t);
+      if (date === null) return done('bad_timestamp');
       const close = finite(row.c);
       if (close === null || close <= 0) { counts.malformed += 1; continue; }
       if (date < identity.validFrom || (identity.validTo !== null && date > identity.validTo)) { counts.outsideValidity += 1; continue; }

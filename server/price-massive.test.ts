@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zonedTimeToUtc } from './market-calendar.js';
 import {
-  createMassivePriceProvider, MASSIVE_MAX_BODY, MASSIVE_MIN_GAP_MS, MASSIVE_ORIGIN, MASSIVE_REQUEST_CAP, massiveRequestUrl,
+  createMassivePriceProvider, MASSIVE_MAX_BODY, MASSIVE_MIN_GAP_MS, MASSIVE_ORIGIN, MASSIVE_REQUEST_CAP, massiveRequestUrl, massiveSessionDate,
 } from './price-massive.js';
 import { fetchRange, priceIdentity, type PriceFetchRequest, type PriceIdentity } from './price-provider.js';
 import { secretForms } from './price-wire.js';
@@ -181,4 +181,94 @@ test('Massive refuses unsafe settings, a missing key and a foreign identity with
     assert.equal((await massive.provider.fetch({ ...request(), identity }, FAR)).code, code);
     assert.equal(massive.requests.length, 0);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Nasdaq 23/5 (from the 2026-12-07 session): a bar stamped 21:00 ET the evening before is that session's bar
+// ---------------------------------------------------------------------------
+
+const etAt = (date: string, time: string) => zonedTimeToUtc(date, time, 'America/New_York');
+// t values of the AAPL response received 2026-12-09 19:15 UTC (D-6); every price in these tests is synthetic.
+const OBSERVED_T = [1796014800000, 1796101200000, 1796187600000, 1796274000000, 1796360400000, 1796608800000, 1796695200000];
+let stampedRows = 0;
+function stampedRow(t: number) {
+  stampedRows += 1;
+  return { o: 100 + stampedRows, h: 120 + stampedRows, l: 90 + stampedRows, c: 101 + stampedRows, v: 1000 + stampedRows, vw: 100, n: 10, t };
+}
+/** One AAPL fetch whose response holds `rows`, received at `nowIso`. */
+async function fetchStamped(rows: unknown[], nowIso: string) {
+  let clock = Date.parse(nowIso);
+  const provider = createMassivePriceProvider({ US_PRICE_API_KEY: KEY }, {
+    fetcher: (async () => aggs('AAPL', rows)) as typeof fetch, now: () => clock, sleep: async ms => { clock += ms; },
+  });
+  return provider.fetch({ identity: AAPL, ...fetchRange(AAPL, null, clock) }, clock + 600_000);
+}
+const sessionDates = (result: { bars: readonly { date: string }[] }) => result.bars.map(bar => bar.date);
+
+test('massiveSessionDate reads 00:00 ET as that date and 21:00 ET as the next date, and nothing else', () => {
+  assert.equal(massiveSessionDate('NASDAQ', etAt('2026-12-04', '00:00')), '2026-12-04');
+  assert.equal(massiveSessionDate('NASDAQ', etAt('2026-12-06', '21:00')), '2026-12-07');
+  // 21:00 on the wall clock on both sides of both 2027 DST changes (the daylight-time form is assumed, not yet seen).
+  assert.equal(new Date(etAt('2027-03-14', '21:00')).toISOString(), '2027-03-15T01:00:00.000Z');
+  assert.equal(massiveSessionDate('NASDAQ', etAt('2027-03-14', '21:00')), '2027-03-15');
+  assert.equal(new Date(etAt('2027-11-07', '21:00')).toISOString(), '2027-11-08T02:00:00.000Z');
+  assert.equal(massiveSessionDate('NASDAQ', etAt('2027-11-07', '21:00')), '2027-11-08');
+  for (const t of [etAt('2026-12-07', '04:00'), etAt('2026-12-06', '20:00'), etAt('2026-12-07', '09:30'), etAt('2026-12-06', '21:00') + 1,
+    Date.parse('2027-03-15T02:00:00Z'), Date.parse('2027-11-08T01:00:00Z'), etAt('2026-12-06', '21:00') * 1000]) {
+    assert.equal(massiveSessionDate('NASDAQ', t), null, new Date(t).toISOString());
+  }
+});
+
+test('Massive 23/5: the observed window of 00:00 ET and 21:00 ET bars maps every bar to its session', async () => {
+  assert.deepEqual(OBSERVED_T.slice(5), [etAt('2026-12-06', '21:00'), etAt('2026-12-07', '21:00')]);
+  const rows = OBSERVED_T.map(stampedRow);
+  const result = await fetchStamped(rows, '2026-12-09T19:15:29.880Z');
+  assert.equal(result.code, 'ok');
+  assert.deepEqual(sessionDates(result), ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07', '2026-12-08']);
+  assert.deepEqual(result.bars.map(bar => [bar.open, bar.close, bar.adjClose]), rows.map(item => [item.o, item.c, item.c]));
+  assert.equal(result.counts.kept, 7);
+});
+
+test('Massive 23/5: the running session, stamped the evening before, is not closed at the job hour', async () => {
+  const rows = [stampedRow(etAt('2026-12-06', '21:00')), stampedRow(etAt('2026-12-07', '21:00')), stampedRow(etAt('2026-12-08', '21:00'))];
+  const result = await fetchStamped(rows, '2026-12-09T06:30:00Z'); // 01:30 EST, the full job's hour
+  assert.deepEqual([result.code, sessionDates(result), result.counts.notClosed], ['ok', ['2026-12-07', '2026-12-08'], 1]);
+  // The 2026-12-24 early close is closed from 13:00 ET.
+  const early = [stampedRow(etAt('2026-12-23', '21:00'))];
+  assert.equal((await fetchStamped(early, '2026-12-24T17:30:00Z')).counts.notClosed, 1);
+  assert.deepEqual(sessionDates(await fetchStamped(early, '2026-12-24T18:30:00Z')), ['2026-12-24']);
+});
+
+test('Massive 23/5: daylight time and weekday-holiday evenings (assumed forms) map to the next session', async () => {
+  const dst = await fetchStamped(['2027-03-11', '2027-03-14', '2027-11-04', '2027-11-07'].map(date => stampedRow(etAt(date, '21:00'))), '2027-11-10T06:30:00Z');
+  assert.deepEqual([dst.code, sessionDates(dst)], ['ok', ['2027-03-12', '2027-03-15', '2027-11-05', '2027-11-08']]);
+  // Martin Luther King Jr. Day evening, and Thanksgiving evening before the 13:00 ET early close.
+  const holiday = await fetchStamped([stampedRow(etAt('2027-01-18', '21:00')), stampedRow(etAt('2027-11-25', '21:00'))], '2027-11-27T06:30:00Z');
+  assert.deepEqual([holiday.code, sessionDates(holiday)], ['ok', ['2027-01-19', '2027-11-26']]);
+});
+
+test('Massive 23/5 stays fail-closed: any other stamp, or an evening before a non-session day, rejects the response', async () => {
+  const cases: [string, number, string][] = [
+    ['Friday 21:00 (Saturday)', etAt('2026-12-11', '21:00'), 'calendar_mismatch'],
+    ['2026-12-24 21:00 (Christmas)', etAt('2026-12-24', '21:00'), 'calendar_mismatch'],
+    ['04:00 ET of the session date', etAt('2026-12-07', '04:00'), 'bad_timestamp'],
+    ['20:00 ET the day before', etAt('2026-12-06', '20:00'), 'bad_timestamp'],
+    ['09:30 ET', etAt('2026-12-07', '09:30'), 'bad_timestamp'],
+    ['21:00 ET plus 1 ms', etAt('2026-12-06', '21:00') + 1, 'bad_timestamp'],
+    ['22:00 EDT (a fixed 02:00 UTC)', Date.parse('2027-03-15T02:00:00Z'), 'bad_timestamp'],
+    ['microseconds', etAt('2026-12-06', '21:00') * 1000, 'bad_timestamp'],
+    ['nanoseconds', etAt('2026-12-06', '21:00') * 1e6, 'bad_timestamp'],
+  ];
+  for (const [name, t, code] of cases) {
+    const result = await fetchStamped([stampedRow(etAt('2026-12-03', '00:00')), stampedRow(t)], '2027-11-10T06:30:00Z');
+    assert.deepEqual([result.code, result.bars], [code, []], name);
+  }
+});
+
+test('Massive 23/5: one session in both forms is a duplicate when equal and rejects the response when not', async () => {
+  const bar = { o: 1, h: 2, l: 0.5, c: 1.5, v: 10 };
+  const same = await fetchStamped([{ ...bar, t: etAt('2026-12-07', '00:00') }, { ...bar, t: etAt('2026-12-06', '21:00') }], '2026-12-09T06:30:00Z');
+  assert.deepEqual([same.code, same.counts.duplicates, sessionDates(same)], ['ok', 1, ['2026-12-07']]);
+  const differ = await fetchStamped([{ ...bar, t: etAt('2026-12-07', '00:00') }, { ...bar, c: 1.6, t: etAt('2026-12-06', '21:00') }], '2026-12-09T06:30:00Z');
+  assert.equal(differ.code, 'duplicate_dates');
 });

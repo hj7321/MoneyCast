@@ -369,3 +369,10 @@ test('an FSC fetch through the real adapter merges into a series with base facto
     ['2026-11-05', 1000, undefined, iso(now)], ['2026-11-06', 1000, 1, iso(now)], ['2026-11-09', 1010, 1, iso(now)],
   ]);
 });
+
+test('publicationMs keeps 00:00 ET the next calendar day for Massive under Nasdaq 23/5', () => {
+  // A 23/5 bar is stamped 21:00 ET the evening before its session, and that trading day ends at 20:00 ET.
+  assert.equal(iso(publicationMs(AAPL, session('NASDAQ', '2026-12-07'))!), '2026-12-08T05:00:00.000Z');
+  assert.equal(iso(publicationMs(AAPL, session('NASDAQ', '2026-12-24'))!), '2026-12-25T05:00:00.000Z');
+  assert.equal(iso(publicationMs(AAPL, session('NASDAQ', '2027-03-15'))!), '2027-03-16T04:00:00.000Z');
+});

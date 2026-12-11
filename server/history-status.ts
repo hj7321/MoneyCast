@@ -703,6 +703,9 @@ function priceCodeHint(code: string, providers: ReadonlySet<PriceProviderId>): s
     return `Vercel 환경변수 ${keys}를 확인하세요(바꾼 뒤에는 다시 배포해야 적용됨).`;
   }
   if (code === 'stopped') return '같은 제공자의 앞선 오류 때문에 멈췄습니다. 함께 나온 다른 실패부터 확인하세요.';
+  if (['bad_timestamp', 'calendar_mismatch', 'not_adjusted', 'identity_mismatch', 'duplicate_dates'].includes(code)) {
+    return '응답이 코드의 확인 규칙(날짜·시각·종목·분할 조정)에 맞지 않아 그 종목 응답을 통째로 버렸습니다. 제공자 형식이나 거래일 달력이 바뀐 경우라면 다음 작업에서도 되풀이되니 바로 알려 주세요.';
+  }
   if (['http_429', 'provider_error', 'skipped_budget', 'timeout', 'network'].includes(code)) {
     return '일시적인 한도·시간·연결 문제일 수 있습니다. 다음 전체 작업이 자동으로 다시 받습니다.';
   }
