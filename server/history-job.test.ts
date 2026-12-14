@@ -16,7 +16,7 @@ import {
   type MemoryHistoryStore, type MemoryStoreOptions, type PricesFile, type ShadowFile, type StatsFile, type StoredPriceSeries,
   type WeeklyOutcomesFile,
 } from './history-store.js';
-import { dayTargetWindow, sessionOn, sessionsBetween, weekTargetWindow, zonedTimeToUtc, CALENDAR_UNVERIFIED } from './market-calendar.js';
+import { addDays, dayTargetWindow, sessionOn, sessionsBetween, weekTargetWindow, zonedTimeToUtc, CALENDAR_UNVERIFIED } from './market-calendar.js';
 import {
   FETCH_ORDER, createPriceProviders, priceIdentity, publicationMs,
   type FetchedBar, type PriceFetchRequest, type PriceFetchResult, type PriceIdentity, type PriceProvider, type PriceProviderId,
@@ -864,12 +864,13 @@ test('shadow: 16 records per day, the first wins on rerun, targets and integrati
 // Time budgets and the real adapters
 // ---------------------------------------------------------------------------
 
-function aggsBody(ticker: string, from: string, to: string, nowMs: number, echo = '') {
+const etMidnightStamp = (date: string) => zonedTimeToUtc(date, '00:00', 'America/New_York');
+function aggsBody(ticker: string, from: string, to: string, nowMs: number, echo = '', stamp = etMidnightStamp) {
   const identity = [...FETCH_ORDER.massive].map(key => priceIdentity(key)!).find(item => item.providerSymbol === ticker)!;
   const results = allBars(identity).filter(bar => bar.date >= from && bar.date <= to).filter(bar => {
     const session = sessionOn('NASDAQ', bar.date);
     return session && session !== CALENDAR_UNVERIFIED && publicationMs(identity, session)! <= nowMs;
-  }).map(bar => ({ o: bar.open, h: bar.high, l: bar.low, c: bar.close, v: bar.volume, t: zonedTimeToUtc(bar.date, '00:00', 'America/New_York') }));
+  }).map(bar => ({ o: bar.open, h: bar.high, l: bar.low, c: bar.close, v: bar.volume, t: stamp(bar.date) }));
   return JSON.stringify({ ticker, adjusted: true, queryCount: results.length, resultsCount: results.length, status: 'OK', request_id: `r${echo}`, results });
 }
 
@@ -930,6 +931,38 @@ test('the real adapters with a fake fetcher fill prices.json; Massive starts sta
   assert.ok(prices.series['arca:SPY']!.bars.every(bar => bar.adjClose === bar.close));
   assert.equal(summary.stats!.statuses['krx:005930'], 'ready');
   assert.equal(summary.stats!.statuses['nasdaq:AAPL'], 'ready');
+});
+
+test('Nasdaq 23/5: bars stamped 21:00 ET the evening before their session extend the 00:00 ET history', async () => {
+  // Massive stamped 00:00 ET of the session date through 2026-12-04, and 21:00 ET the evening before from 2026-12-07.
+  const stamp = (date: string) => date >= '2026-12-07' ? zonedTimeToUtc(addDays(date, -1), '21:00', 'America/New_York') : etMidnightStamp(date);
+  const w = world({ companies: TWO });
+  const deps = () => ({
+    priceProviders: realAdapters(w.clock, url => {
+      if (url.host === 'apis.data.go.kr') {
+        return new Response(fscBody(url.searchParams.get('likeSrtnCd')!, url.searchParams.get('beginBasDt')!, url.searchParams.get('endBasDt')!, w.clock.now()));
+      }
+      const [, , , , ticker, , , , from, to] = url.pathname.split('/');
+      return new Response(aggsBody(ticker!, from!, to!, w.clock.now(), '', stamp));
+    }),
+    redactKeys: [FSC_KEY, MASSIVE_KEY, CRON],
+  });
+  refreshSnapshots(w, at('2026-12-06T21:40:00Z'), 1, ['krx:005930', 'nasdaq:AAPL']);
+  const before = await w.run('full', at('2026-12-07T06:20:00Z'), deps());
+  assert.ok(Object.values(before.prices!).every(item => item.code === 'ok'), JSON.stringify(before.prices));
+  refreshSnapshots(w, at('2026-12-09T21:40:00Z'), 1, ['krx:005930', 'nasdaq:AAPL']);
+  const after = await w.run('full', at('2026-12-10T06:20:00Z'), deps());
+  assert.equal(after.status, 'done', JSON.stringify([after.errors, after.prices]));
+  assert.ok(Object.values(after.prices!).every(item => item.code === 'ok'));
+  const prices = readFile<PricesFile>(w.store, 'prices.json')!;
+  for (const key of FETCH_ORDER.massive) {
+    const bars = prices.series[key]!.bars;
+    assert.deepEqual(bars.slice(-4).map(bar => bar.date), ['2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09'], key);
+    assert.ok(bars.every(bar => { const session = sessionOn('NASDAQ', bar.date); return session !== null && session !== CALENDAR_UNVERIFIED; }), key);
+    // The bars the outage held back are first stored by the recovery run; the earlier ones keep their first fetch.
+    assert.ok(bars.slice(-3).every(bar => bar.firstFetchedAt >= '2026-12-10T06:20:00.000Z' && bar.firstFetchedAt < '2026-12-10T07:00:00.000Z'), key);
+    assert.ok(bars.at(-4)!.firstFetchedAt < '2026-12-07T07:00:00.000Z', key);
+  }
 });
 
 test('a hanging lane ends by its deadline and later symbols are skipped; write deadlines defer files', async () => {

@@ -206,7 +206,9 @@ function publicationOfDate(identity: PriceIdentity, date: string): number | null
 
 /**
  * B-20: an FSC bar is published at 13:00 KST on the next KRX session (null when that session lies outside the
- * calendar), a Massive bar at 00:00 ET on the next calendar day.
+ * calendar), a Massive bar at 00:00 ET on the next calendar day. Unchanged under Nasdaq's 23/5 trading (from the
+ * 2026-12-07 session): the bar is then stamped 21:00 ET the evening before its session (price-massive.ts), and the
+ * session's 23/5 trading day ends at 20:00 ET, still before this time.
  */
 export function publicationMs(identity: PriceIdentity, session: Session): number | null {
   return publicationOfDate(identity, session.date);

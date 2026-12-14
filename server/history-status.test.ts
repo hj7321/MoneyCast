@@ -740,3 +740,23 @@ test('the runner stops before any read when a variable replaces the Blob API add
   const check = runner.indexOf('blobApiUrlOverride(process.env)');
   assert.ok(check > 0 && check < runner.indexOf('createReadOnlyBlobHistoryStore(token'), 'checked before the store is built');
 });
+
+test('a response that breaks the adapter rules, such as bad_timestamp, is reported as one that may repeat', async () => {
+  const w = world();
+  refreshSnapshots(w, at('2026-11-01T21:40:00Z'));
+  await w.run('full', at('2026-11-02T06:20:00Z'));
+  refreshSnapshots(w, at('2026-11-02T21:40:00Z'), 1);
+  const ruleCodes = {
+    'nasdaq:AAPL': 'calendar_mismatch', 'nasdaq:NVDA': 'not_adjusted', 'nasdaq:MSFT': 'identity_mismatch', 'nasdaq:TSLA': 'duplicate_dates',
+    'arca:SPY': 'bad_timestamp', 'nasdaq:QQQ': 'bad_timestamp',
+  } as const;
+  await w.run('full', at('2026-11-03T06:20:00Z'), key => ruleCodes[key as keyof typeof ruleCodes] ?? null);
+  const status = await readHistoryStatus(w.store, at('2026-11-03T07:00:00Z'));
+  const failures = status.warnings.filter(item => item.code === 'price_attempt');
+  assert.equal(failures.length, 5);
+  assert.equal(failures.find(item => item.text.includes('[bad_timestamp:'))!.text,
+    '가격 조회 실패 [bad_timestamp: 시각 형식 오류]: SPY, QQQ (마지막 시도 2026-11-03 15:20 KST).');
+  for (const failure of failures) {
+    assert.ok(failure.hint.includes('되풀이') && !failure.hint.includes('자동으로 다시 받습니다'), failure.text);
+  }
+});

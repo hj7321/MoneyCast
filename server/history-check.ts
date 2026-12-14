@@ -12,6 +12,7 @@ import {
 import {
   codeToken, createRedactor, etTime, finite, fscDate, fscQuery, instant, isKospi200Name, parseFscBody, parseNum, readBounded, type Redactor,
 } from './price-wire.js';
+import { massiveSessionDate } from './price-massive.js';
 
 // The generic wire helpers live in price-wire.ts (shared with the production price adapters); re-exported here
 // under their step-3 names so the check tool's API is unchanged.
@@ -448,10 +449,17 @@ const MASSIVE_FIELDS = ['o', 'h', 'l', 'c', 'v', 'vw', 'n', 't'] as const;
 type MassiveField = typeof MASSIVE_FIELDS[number];
 export interface MassiveBar { date: string; t: number; o: number | null; h: number | null; l: number | null; c: number | null; v: number | null }
 
+/**
+ * Bars dated by their session under either of Massive's stamp forms (price-massive.ts). A t in neither form keeps its
+ * ET date, so the clock histogram always shows it; the calendar cross-check shows it only when that date is not a
+ * session or a session is left without a bar.
+ */
 export function massiveBars(results: readonly unknown[]): MassiveBar[] {
   return results.filter(isRecord).flatMap(bar => {
     const t = instant(bar.t);
-    return t === null ? [] : [{ date: localDate('NASDAQ', t), t, o: finite(bar.o), h: finite(bar.h), l: finite(bar.l), c: finite(bar.c), v: finite(bar.v) }];
+    if (t === null) return [];
+    const date = massiveSessionDate('NASDAQ', t) ?? localDate('NASDAQ', t);
+    return [{ date, t, o: finite(bar.o), h: finite(bar.h), l: finite(bar.l), c: finite(bar.c), v: finite(bar.v) }];
   });
 }
 
