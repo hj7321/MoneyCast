@@ -361,6 +361,13 @@ test('the CDN lifetime ends at the next open or close, between 30 s and an hour'
   assert.equal((await serve.answer(company('krx:000660'))).cdnCacheControl, HISTORY_FAILURE_CDN, 'the switch is read per request');
 });
 
+test('2027-01-04 opens at 10:00 KST, so 09:00 is no CDN boundary that morning and 10:00 is', () => {
+  assert.equal(historyCdnCacheControl('KRX', Date.parse('2027-01-03T23:30:00Z')), 'public, s-maxage=3600', 'KST 08:30');
+  assert.equal(historyCdnCacheControl('KRX', Date.parse('2027-01-04T00:00:00Z')), 'public, s-maxage=3600', 'KST 09:00');
+  assert.equal(historyCdnCacheControl('KRX', Date.parse('2027-01-04T00:30:00Z')), 'public, s-maxage=1800', 'half an hour before the open');
+  assert.equal(historyCdnCacheControl('KRX', Date.parse('2027-01-04T01:00:00Z')), `public, s-maxage=${HISTORY_CDN_MIN_SECONDS}`, 'the open instant');
+});
+
 // --- the stats reader -----------------------------------------------------------------------
 
 test('stats reader: one read serves for an hour, the next happens at +1 h, and concurrent answers share one read', async () => {

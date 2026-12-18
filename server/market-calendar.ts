@@ -17,27 +17,34 @@
 //   200 have a row on every session from 2023-01-02 to 2026-11-10 and none on a
 //   holiday; their only gap was 2026-07-17, the closure above. The six US series
 //   match the Nasdaq sessions exactly from 2024-11-11 to 2026-11-09.
-// Checked on 2026-12-09 for 2027 (KRX coverage now runs to 2027-12-31):
+// Checked on 2026-12-09 for 2027, KRX again on 2026-12-19 (KRX coverage now
+// runs to 2027-12-31):
 // - KRX 2027: the 16 closures on KRX's own 휴장일 pages (Korean and English 2027
 //   tabs, read 2026-12-09; 16 days, as counted on 2026-11-11). The 15 public
 //   holidays among them match the government's 2027 월력요항 (우주항공청,
 //   2026-06-29) and the substitute-holiday rules in force (관공서의 공휴일에 관한
-//   규정, from 2026-05-11); 2027-12-31 is KRX's year-end closure. KRX had not
-//   issued its 2026 year-end notice by then, and the titles of its 2023-2025
-//   year-end notices name only the year-end closure and the opening-day hours.
+//   규정, from 2026-05-11); 2027-12-31 is KRX's year-end closure.
+// - KRX's 2026 year-end notice (KIND 기타시장안내, 유가증권시장본부, 2026-12-17;
+//   body read 2026-12-19): 2026-12-30 is the last session and 2026-12-31 a
+//   closure, as in the table, and on 2027-01-04 the regular session (stocks and
+//   ETFs, so KODEX 200 too) opens an hour late, 10:00-15:30, close unchanged;
+//   that day is now in the changed-hours table. The notice names no 2027
+//   closure and no other regular-session change, and on 2026-12-19 the Korean
+//   2027 휴장일 tab still listed the same 16 days.
 // - Nasdaq 2027 (coverage unchanged): Nasdaq's own 2027 trading calendar (dated
 //   2026-11-24) and the NYSE schedule give the closures and the early close in
 //   the table below.
-// Still provisional: the changed hours of 2027-01-04 (opening day) and 2027-11-18
-// (CSAT day), left out until KRX announces them. A missed late open errs only
-// on the safe side (later entries, that hour's articles left out of the day
-// windows, cards that switch an hour early), while a wrong one would let an
-// opening price set before an article pass for a post-article price. The CSAT
-// row is due before 2027-11-18 all the same: without its 16:30 close, articles
-// of 15:30-16:30 would count that day's close, set after them, in their neutral
-// band. Any unscheduled closure or changed hours announced after 2026-12-09
-// must be added by hand. Nasdaq's 23/5 trading hours from 2026-12-06 are not
-// modelled because only the regular session counts here. Extend the tables
+// Still provisional: the changed hours of 2027-11-18 (CSAT day), left out until
+// KRX announces them. A missed late open errs only on the safe side (later
+// entries, that hour's articles left out of the day windows, cards that switch
+// an hour early), while a wrong one would let an opening price set before an
+// article pass for a post-article price. The CSAT row is due before 2027-11-18
+// all the same: without its 16:30 close, articles of 15:30-16:30 would count
+// that day's close, set after them, in their neutral band. Any unscheduled
+// closure or changed hours announced after 2026-12-19 (the last look at the
+// Korean 휴장일 page and KIND's 기타시장안내 list) must be added by hand.
+// Nasdaq's 23/5 trading hours from 2026-12-06 are not modelled because only
+// the regular session counts here. Extend the tables
 // before mid-December each year (plan B-10): priceLagSessions (history-stats.ts)
 // needs 11 KRX sessions after the last price date, so with this table the
 // 2027-12-16 run after the 15:30 KST close can no longer tell the price lag and
@@ -61,9 +68,9 @@ export type CalendarUnverified = typeof CALENDAR_UNVERIFIED;
 /**
  * True: every table below was checked against the exchanges' official
  * schedules (2023-2026 on 2026-11-11, also against the observed trading dates
- * the header lists; 2027 on 2026-12-09), within the stated coverage and with the
- * provisional parts named in the header (the 2027 KRX changed hours await KRX's
- * notices).
+ * the header lists; 2027 on 2026-12-09, its KRX opening-day hours on 2026-12-19
+ * against KRX's notice of 2026-12-17), within the stated coverage and with the
+ * provisional part named in the header (the 2027 CSAT hours await KRX's notice).
  */
 export const CALENDAR_VERIFIED = true;
 
@@ -120,13 +127,14 @@ const KRX_HOLIDAYS = [
 
 // KRX changed hours: the first trading day of each year opens an hour late
 // (10:00-15:30) and the CSAT (수능) day runs an hour late (10:00-16:30).
-// 2027-01-04 and 2027-11-18 join only once KRX announces them; the CSAT row is
-// due before 2027-11-18 (see the header).
+// 2027-01-04 comes from KRX's notice of 2026-12-17; 2027-11-18 joins only once
+// KRX announces it, and is due before that day (see the header).
 const KRX_CHANGED_HOURS: ReadonlyArray<[string, SessionHours]> = [
   ['2023-01-02', { open: '10:00', close: '15:30' }], ['2023-11-16', { open: '10:00', close: '16:30' }],
   ['2024-01-02', { open: '10:00', close: '15:30' }], ['2024-11-14', { open: '10:00', close: '16:30' }],
   ['2025-01-02', { open: '10:00', close: '15:30' }], ['2025-11-13', { open: '10:00', close: '16:30' }],
   ['2026-01-02', { open: '10:00', close: '15:30' }], ['2026-11-19', { open: '10:00', close: '16:30' }],
+  ['2027-01-04', { open: '10:00', close: '15:30' }],
 ];
 
 // Nasdaq follows the NYSE holiday schedule; early closes are 13:00 ET.
