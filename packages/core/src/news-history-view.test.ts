@@ -633,7 +633,7 @@ test('history view: news gathered before the overnight window opened is not chec
       ...base.horizons,
       day: {
         ...base.horizons.day, targetWindow: { ...base.horizons.day.targetWindow, start: '2027-01-04', end: '2027-01-04' },
-        newsWindow: { start: '2026-12-30T06:30:00.000Z', end: '2027-01-04T00:00:00.000Z' },
+        newsWindow: { start: '2026-12-30T06:30:00.000Z', end: '2027-01-04T01:00:00.000Z' },
       },
     },
   };

@@ -85,8 +85,10 @@ test('publicationMs follows B-20 for both providers', () => {
   assert.equal(iso(publicationMs(SAMSUNG, session('KRX', '2026-11-06'))!), '2026-11-09T04:00:00.000Z');
   // Before the 2026-07-17 closure → the next session.
   assert.equal(iso(publicationMs(KODEX, session('KRX', '2026-07-16'))!), '2026-07-20T04:00:00.000Z');
-  // The next session (2027) lies outside the KRX calendar.
-  assert.equal(publicationMs(SAMSUNG, session('KRX', '2026-12-30')), null);
+  // Over the year-end closure and New Year's Day → the first 2027 session; after 2027-12-30 the next session
+  // (2028) lies outside the KRX calendar.
+  assert.equal(iso(publicationMs(SAMSUNG, session('KRX', '2026-12-30'))!), '2027-01-04T04:00:00.000Z');
+  assert.equal(publicationMs(SAMSUNG, session('KRX', '2027-12-30')), null);
   // Massive: 00:00 ET the next calendar day, on both sides of both DST changes.
   assert.equal(iso(publicationMs(AAPL, session('NASDAQ', '2026-03-06'))!), '2026-03-07T05:00:00.000Z');
   assert.equal(iso(publicationMs(AAPL, session('NASDAQ', '2026-03-09'))!), '2026-03-10T04:00:00.000Z');

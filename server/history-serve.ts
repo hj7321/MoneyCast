@@ -74,8 +74,8 @@ export function withHistoryHint(analysis: NewsAnalysis, mode: HistoryMode): News
  * window still starts with today (an article at t′ = open is outside the session), and both move one
  * millisecond later.
  * Near the end of a calendar table the week can fall back to weekdays_only while the day keeps the
- * table (KRX, 2026-12-24 after the close: the day waits for the 12-28 open, the week moves at a
- * weekday open on the 12-25 holiday), so the earliest boundary of each basis the two windows use counts.
+ * table (KRX, 2027-12-24 after the close: the day waits for the 12-28 open, the week moves at a
+ * weekday open on the 12-27 holiday), so the earliest boundary of each basis the two windows use counts.
  */
 export function historyCdnCacheControl(exchange: Exchange, nowMs: number): string {
   const bases = new Set<CalendarBasis>([dayTargetWindow(exchange, nowMs).targetWindow.basis, weekTargetWindow(exchange, nowMs).basis]);

@@ -31,7 +31,7 @@ const dates = (sessions: Session[] | typeof CALENDAR_UNVERIFIED) => {
   return (sessions as Session[]).map(item => item.date);
 };
 
-test('the tables are flagged verified (checked 2026-11-11 against official schedules and observed dates)', () => {
+test('the tables are flagged verified (checked 2026-11-11 against official schedules and observed dates; 2027 on 2026-12-09, its KRX opening-day hours on 2026-12-19)', () => {
   assert.equal(CALENDAR_VERIFIED, true);
 });
 
@@ -61,7 +61,7 @@ test('2026-07-17 (제헌절) is a KRX closure, so that week has four sessions', 
 });
 
 test('KRX changed hours: opening days run 10:00-15:30 and CSAT days 10:00-16:30 KST', () => {
-  for (const date of ['2023-01-02', '2024-01-02', '2025-01-02', '2026-01-02']) {
+  for (const date of ['2023-01-02', '2024-01-02', '2025-01-02', '2026-01-02', '2027-01-04']) {
     const day = session('KRX', date);
     assert.deepEqual([iso(day.openMs), iso(day.closeMs)], [`${date}T01:00:00.000Z`, `${date}T06:30:00.000Z`], date);
   }
@@ -75,6 +75,7 @@ test('KRX changed hours: opening days run 10:00-15:30 and CSAT days 10:00-16:30 
   // A 16:30 close is late, not early; only Nasdaq half days close early.
   assert.equal(closesEarly('KRX', '2026-11-19'), false);
   assert.equal(closesEarly('KRX', '2026-01-02'), false);
+  assert.equal(closesEarly('KRX', '2027-01-04'), false);
   assert.equal(closesEarly('NASDAQ', '2026-11-27'), true);
   assert.equal(closesEarly('NASDAQ', '2026-11-25'), false);
 });
@@ -191,18 +192,18 @@ test('anything that needs a date outside the declared coverage is calendar_unver
   // Before coverage.
   assert.equal(classifyArticleTime('KRX', at('2022-12-29T02:00:00Z')), CALENDAR_UNVERIFIED);
   assert.equal(classifyArticleTime('NASDAQ', at('2022-12-30T17:00:00Z')), CALENDAR_UNVERIFIED);
-  // After coverage: the next KRX session after 2026-12-30 falls in 2027.
-  assert.equal(classifyArticleTime('KRX', at('2026-12-30T07:00:00Z')), CALENDAR_UNVERIFIED);
-  assert.equal(sessionOn('KRX', '2027-01-04'), CALENDAR_UNVERIFIED);
-  const lastDay = timing('KRX', '2026-12-30T02:00:00Z');
+  // After coverage: the next KRX session after 2027-12-30 falls in 2028 (12-31 is the year-end closure).
+  assert.equal(classifyArticleTime('KRX', at('2027-12-30T07:00:00Z')), CALENDAR_UNVERIFIED);
+  assert.equal(sessionOn('KRX', '2028-01-03'), CALENDAR_UNVERIFIED);
+  const lastDay = timing('KRX', '2027-12-30T02:00:00Z');
   assert.equal(lastDay.kind, 'in_session');
   assert.equal(sessionsAfter('KRX', lastDay.session.date, 5), CALENDAR_UNVERIFIED);
   assert.equal(classifyArticleTime('NASDAQ', at('2027-12-31T22:00:00Z')), CALENDAR_UNVERIFIED);
   assert.equal(sessionsBefore('KRX', '2023-01-02', 1), CALENDAR_UNVERIFIED);
   // The display-only basis still answers.
-  const weekday = sessionOn('KRX', '2027-01-04', 'weekdays_only');
+  const weekday = sessionOn('KRX', '2028-01-03', 'weekdays_only');
   assert.ok(weekday && weekday !== CALENDAR_UNVERIFIED);
-  assert.equal(iso(weekday.openMs), '2027-01-04T00:00:00.000Z');
+  assert.equal(iso(weekday.openMs), '2028-01-03T00:00:00.000Z');
 });
 
 test('Korean holidays close the market and a sequence of sessions skips them', () => {
@@ -211,6 +212,73 @@ test('Korean holidays close the market and a sequence of sessions skips them', (
   assert.deepEqual(dates(sessionsAfter('KRX', '2026-09-23', 3)), ['2026-09-28', '2026-09-29', '2026-09-30']);
   assert.deepEqual(dates(sessionsBefore('KRX', '2026-09-28', 2)), ['2026-09-22', '2026-09-23']);
   assert.deepEqual(dates(sessionsFrom('KRX', at('2026-09-23T07:00:00Z'), 1)), ['2026-09-28']);
+});
+
+test('the 2027 KRX closures (KRX 휴장일 page, read 2026-12-09) are weekdays that close the market; 2027 has 245 sessions', () => {
+  const closures = ['2027-01-01', '2027-02-08', '2027-02-09', '2027-03-01', '2027-05-03', '2027-05-05', '2027-05-13', '2027-07-19',
+    '2027-08-16', '2027-09-14', '2027-09-15', '2027-09-16', '2027-10-04', '2027-10-11', '2027-12-27', '2027-12-31'];
+  for (const date of closures) {
+    assert.equal(sessionOn('KRX', date), null, date);
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    assert.ok(weekday >= 1 && weekday <= 5, date);
+  }
+  // Seollal and Chuseok, then the year end: 12-27 is the Christmas substitute and 12-31 the year-end closure.
+  assert.deepEqual(dates(sessionsAfter('KRX', '2027-02-05', 1)), ['2027-02-10']);
+  assert.deepEqual(dates(sessionsAfter('KRX', '2027-09-13', 1)), ['2027-09-17']);
+  assert.deepEqual(dates(sessionsAfter('KRX', '2027-12-24', 3)), ['2027-12-28', '2027-12-29', '2027-12-30']);
+  // 261 weekdays less the 16 closures: the 245th session after 2026-12-31 is the last of 2027, and a 246th is unverified.
+  const year = sessionsAfter('KRX', '2026-12-31', 245);
+  assert.ok(year !== CALENDAR_UNVERIFIED);
+  assert.deepEqual([year[0]!.date, year[244]!.date], ['2027-01-04', '2027-12-30']);
+  assert.equal(sessionsAfter('KRX', '2026-12-31', 246), CALENDAR_UNVERIFIED);
+  // The first session opens at 10:00 KST (KRX notice of 2026-12-17); the CSAT day keeps 09:00-15:30 until KRX announces its
+  // hours (the CSAT row, 10:00-16:30, is due before 2027-11-18: see the header).
+  const first = session('KRX', '2027-01-04');
+  assert.deepEqual([iso(first.openMs), iso(first.closeMs)], ['2027-01-04T01:00:00.000Z', '2027-01-04T06:30:00.000Z']);
+  const csat = session('KRX', '2027-11-18');
+  assert.deepEqual([iso(csat.openMs), iso(csat.closeMs)], ['2027-11-18T00:00:00.000Z', '2027-11-18T06:30:00.000Z']);
+});
+
+test('the KRX windows keep the exchange calendar across the 2026 year end and fall back only at the 2027 one', () => {
+  for (let ms = at('2026-12-18T00:00:00Z'); ms < at('2027-01-09T00:00:00Z'); ms += 5 * 60_000) {
+    assert.equal(weekTargetWindow('KRX', ms).basis, 'exchange_calendar', iso(ms));
+    assert.equal(dayTargetWindow('KRX', ms).targetWindow.basis, 'exchange_calendar', iso(ms));
+  }
+  // Just after the 09:00 KST open on 12-23, where a table ending 2026-12-31 fell back to weekdays only.
+  assert.deepEqual(weekTargetWindow('KRX', at('2026-12-23T00:00:00.001Z')),
+    { start: '2026-12-24', end: '2027-01-04', basis: 'exchange_calendar', exchange: 'KRX', phase: 'in_session' });
+  assert.deepEqual(dayTargetWindow('KRX', at('2026-12-30T07:00:00Z')).targetWindow,
+    { start: '2027-01-04', end: '2027-01-04', basis: 'exchange_calendar', exchange: 'KRX', phase: 'after_close' });
+  // The same moments a year later reach past the table, so the 2028 rows are due before them (plan B-10).
+  assert.equal(weekTargetWindow('KRX', at('2027-12-23T00:00:00Z')).basis, 'exchange_calendar');
+  assert.equal(weekTargetWindow('KRX', at('2027-12-23T00:00:00.001Z')).basis, 'weekdays_only');
+  assert.equal(dayTargetWindow('KRX', at('2027-12-30T06:29:59Z')).targetWindow.basis, 'exchange_calendar');
+  assert.equal(dayTargetWindow('KRX', at('2027-12-30T06:30:00Z')).targetWindow.basis, 'weekdays_only');
+});
+
+test('2027-01-04 opens at 10:00 KST (KRX notice of 2026-12-17): phases, windows and article entries follow that open', () => {
+  // 09:30 KST is still before the open, against the 12-30 close (12-31 and 01-01 are closures).
+  const early = target('KRX', '2027-01-04T00:30:00Z');
+  assert.deepEqual([early.phase, early.session.date, early.previous.date], ['before_open', '2027-01-04', '2026-12-30']);
+  assert.equal(target('KRX', '2027-01-04T01:00:00Z').phase, 'in_session');
+  assert.deepEqual(dayTargetWindow('KRX', at('2027-01-04T00:30:00Z')).newsWindow,
+    { start: '2026-12-30T06:30:00.000Z', end: '2027-01-04T01:00:00.000Z' });
+  assert.deepEqual(weekTargetWindow('KRX', at('2027-01-04T00:30:00Z')),
+    { start: '2027-01-04', end: '2027-01-08', basis: 'exchange_calendar', exchange: 'KRX', phase: 'before_open' });
+  assert.deepEqual(weekTargetWindow('KRX', at('2027-01-04T01:00:00.001Z')),
+    { start: '2027-01-05', end: '2027-01-11', basis: 'exchange_calendar', exchange: 'KRX', phase: 'in_session' });
+  // With the five-minute delay the last overnight article is stamped 09:55 KST; 09:56 is in session.
+  const window = overnightWindow('KRX', session('KRX', '2027-01-04')) as OvernightWindow;
+  assert.equal(inOvernightWindow(window, at('2027-01-04T00:55:00Z')), true);
+  assert.equal(inOvernightWindow(window, at('2027-01-04T00:56:00Z')), false);
+  assert.deepEqual(pick(timing('KRX', '2027-01-04T00:55:00Z')), { kind: 'out_of_session', date: '2027-01-04' });
+  assert.deepEqual(pick(timing('KRX', '2027-01-04T00:56:00Z')), { kind: 'in_session', date: '2027-01-04' });
+  // 08:57 KST + 5 minutes = 09:02, in session with a 09:00 open; it now enters at the 10:00 open.
+  assert.deepEqual(pick(timing('KRX', '2027-01-03T23:57:00Z')), { kind: 'out_of_session', date: '2027-01-04' });
+  // The weekly sample of 01-03 23:50 UTC enters at that open, and a UTC-midnight day stamp of 01-03 no longer waits for 01-05.
+  assert.equal(iso((weekSessions('KRX', at('2027-01-03T23:50:00Z')) as Session[])[0]!.openMs), '2027-01-04T01:00:00.000Z');
+  assert.deepEqual(pick(classifyArticleTime('KRX', at('2027-01-03T00:00:00Z'), { precision: 'day' }) as ArticleTiming),
+    { kind: 'out_of_session', date: '2027-01-04' });
 });
 
 test('the last closed session is the one whose close is at or before the instant', () => {
@@ -239,7 +307,9 @@ test('target session phases: before the open, in session, at and after the close
   check('KRX', '2026-11-09T09:00:00Z', 'after_close', '2026-11-10', '2026-11-09');
   check('KRX', '2026-11-09T22:00:00Z', 'before_open', '2026-11-10', '2026-11-09');
   check('KRX', '2026-09-24T01:00:00Z', 'after_close', '2026-09-28', '2026-09-23');
-  assert.equal(targetSession('KRX', at('2026-12-30T07:00:00Z')), CALENDAR_UNVERIFIED);
+  // Over the year-end closure and New Year's Day; a year later the next session (2028) is past the table.
+  check('KRX', '2026-12-30T07:00:00Z', 'after_close', '2027-01-04', '2026-12-30');
+  assert.equal(targetSession('KRX', at('2027-12-30T07:00:00Z')), CALENDAR_UNVERIFIED);
 });
 
 test('overnight window is (previous close, open] on t′: three minutes before a close is in, three minutes before the open is out', () => {
@@ -292,7 +362,9 @@ test('a holiday week whose window would overlap the previous kept window is skip
   assert.deepEqual(windows[0]!.sessions!.map(item => item.date), ['2025-09-29', '2025-09-30', '2025-10-01', '2025-10-02', '2025-10-10']);
   assert.equal(windows[1]!.sessions![0]!.date, '2025-10-10');
   assert.equal(windows[2]!.sessions![0]!.date, '2025-10-13');
-  assert.equal(weeklyWindows('KRX', [at('2026-12-27T23:50:00Z')])[0]!.skip, CALENDAR_UNVERIFIED);
+  const yearEnd = weeklyWindows('KRX', [at('2026-12-27T23:50:00Z')])[0]!;
+  assert.deepEqual(yearEnd.sessions!.map(item => item.date), ['2026-12-28', '2026-12-29', '2026-12-30', '2027-01-04', '2027-01-05']);
+  assert.equal(weeklyWindows('KRX', [at('2027-12-26T23:50:00Z')])[0]!.skip, CALENDAR_UNVERIFIED);
 });
 
 test('target windows are computed from the request time and fall back to weekdays only past coverage', () => {
@@ -301,12 +373,14 @@ test('target windows are computed from the request time and fall back to weekday
   assert.deepEqual(weekTargetWindow('NASDAQ', at('2026-11-21T15:00:00Z')),
     { start: '2026-11-23', end: '2026-11-30', basis: 'exchange_calendar', exchange: 'NASDAQ', phase: 'after_close' });
   assert.deepEqual(weekTargetWindow('KRX', at('2026-12-28T01:00:00Z')),
-    { start: '2026-12-29', end: '2027-01-04', basis: 'weekdays_only', exchange: 'KRX', phase: 'in_session' });
+    { start: '2026-12-29', end: '2027-01-06', basis: 'exchange_calendar', exchange: 'KRX', phase: 'in_session' });
+  assert.deepEqual(weekTargetWindow('KRX', at('2027-12-28T01:00:00Z')),
+    { start: '2027-12-29', end: '2028-01-04', basis: 'weekdays_only', exchange: 'KRX', phase: 'in_session' });
   assert.deepEqual(dayTargetWindow('NASDAQ', at('2026-11-25T22:00:00Z')), {
     targetWindow: { start: '2026-11-27', end: '2026-11-27', basis: 'exchange_calendar', exchange: 'NASDAQ', phase: 'after_close' },
     newsWindow: { start: '2026-11-25T21:00:00.000Z', end: '2026-11-27T14:30:00.000Z' },
   });
-  assert.equal(dayTargetWindow('KRX', at('2026-12-30T07:00:00Z')).targetWindow.basis, 'weekdays_only');
+  assert.equal(dayTargetWindow('KRX', at('2027-12-30T07:00:00Z')).targetWindow.basis, 'weekdays_only');
 });
 
 test('day-precision stamps enter at the first open after the end of that day', () => {
@@ -449,11 +523,11 @@ test('memoised sessions and session scans equal the day-by-day reference on ever
     assert.deepEqual(lastClosedSession(exchange, ms), closed === CALENDAR_UNVERIFIED ? closed : closed[0], message);
   }
   // Coverage edges, both ends.
-  assert.equal(sessionsAfter('KRX', '2026-12-29', 2), CALENDAR_UNVERIFIED);
-  assert.deepEqual(dates(sessionsAfter('KRX', '2026-12-28', 2)), ['2026-12-29', '2026-12-30']);
+  assert.equal(sessionsAfter('KRX', '2027-12-29', 2), CALENDAR_UNVERIFIED);
+  assert.deepEqual(dates(sessionsAfter('KRX', '2027-12-28', 2)), ['2027-12-29', '2027-12-30']);
   assert.equal(sessionsBefore('NASDAQ', '2023-01-03', 1), CALENDAR_UNVERIFIED);
   assert.deepEqual(dates(sessionsBefore('NASDAQ', '2023-01-04', 1)), ['2023-01-03']);
-  assert.equal(sessionsFrom('KRX', at('2027-01-04T00:00:00Z'), 1), CALENDAR_UNVERIFIED);
+  assert.equal(sessionsFrom('KRX', at('2028-01-03T00:00:00Z'), 1), CALENDAR_UNVERIFIED);
   assert.equal(lastClosedSession('KRX', at('2023-01-02T05:00:00Z')), CALENDAR_UNVERIFIED);
   assert.throws(() => sessionsAfter('KRX', '2026-1-2', 1), RangeError);
 });

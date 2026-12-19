@@ -4,7 +4,7 @@
 
 ## 빠른 시작
 
-Node.js **22.12 이상**(검증 환경 24.19), npm이 필요합니다.
+Node.js **22.12 이상 27 미만**(검증 환경 24.19), npm이 필요합니다.
 
 ```powershell
 cd D:\moneycast

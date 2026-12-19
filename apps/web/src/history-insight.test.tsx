@@ -805,7 +805,7 @@ test('an answer that lands after another company was picked is kept for its own 
 
 /** KRX near New Year: the next session is in 2027 while the overnight window opens in 2026. */
 const KRX_YEAR_END: Calendar = { exchange: 'KRX', phase: 'after_close', day: '2027-01-04', week: ['2027-01-04', '2027-01-08'],
-  newsWindow: { start: '2026-12-30T06:30:00.000Z', end: '2027-01-04T00:00:00.000Z' } };
+  newsWindow: { start: '2026-12-30T06:30:00.000Z', end: '2027-01-04T01:00:00.000Z' } };
 /** Old enough that the statistics always read as old, so the times below never depend on the day the test runs. */
 const FIXED_COMPUTED_AT = '2026-11-23T06:31:00.000Z';
 const cardLines = (card: HTMLElement) => Array.from(card.querySelectorAll('.history-card-line')).map(node => node.textContent);
@@ -907,7 +907,7 @@ test('every time in the outlook is compact KST, with the year only when it is no
   assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 2026/12/30(수) 14:00\u00a0KST', '과거 비슷한 날: 현재 방향이 없어 비교하지 않음']);
   assert.ok(within(week).getByText('다음 주 · 1/4(월)~1/8(금)'));
   block = evidence(section);
-  assert.ok(within(block).getByText('밤사이 뉴스 기준: 2026/12/30(수) 15:30 KST ~ 1/4(월) 09:00 KST'));
+  assert.ok(within(block).getByText('밤사이 뉴스 기준: 2026/12/30(수) 15:30 KST ~ 1/4(월) 10:00 KST'));
   assert.ok(within(block).getByText('기사 기준 2026/12/30(수) 14:00 KST'));
   assert.ok(within(block).getByText('통계 계산 2026/11/23(월) 15:31 KST · 오래된 통계'));
   assertCleanText(section);

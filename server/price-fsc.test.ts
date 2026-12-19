@@ -143,9 +143,9 @@ test('FSC rejects the whole response on a weekend or holiday row', async () => {
 });
 
 test('FSC drops rows outside calendar coverage, not yet closed or outside validity', async () => {
-  const fsc = harness(() => envelope(rows(SAMSUNG, ['2019-12-30', '2026-11-09', '2026-11-11', '2027-01-04'])));
+  const fsc = harness(() => envelope(rows(SAMSUNG, ['2019-12-30', '2026-11-09', '2026-11-11', '2028-01-03'])));
   fsc.setClock(Date.parse('2026-11-11T05:00:00Z')); // 14:00 KST: today's session is still open
-  const result = await fsc.provider.fetch(request(SAMSUNG, '2019-12-01', '2027-01-10'), FAR);
+  const result = await fsc.provider.fetch(request(SAMSUNG, '2019-12-01', '2028-01-10'), FAR);
   assert.equal(result.code, 'ok');
   assert.deepEqual(result.bars.map(bar => bar.date), ['2026-11-09']);
   assert.equal(result.counts.outsideValidity, 1);
