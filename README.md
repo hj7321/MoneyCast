@@ -237,7 +237,7 @@ AI 품질 평가는 `npm run ai:check -- nasdaq:AAPL krx:005930`으로 합니다
 
 | 대상 | 확인한 조건 | 이 프로젝트의 대응 |
 | --- | --- | --- |
-| [Marketaux](https://www.marketaux.com/tos) | 무료 하루 25회·요청당 3건([가격표](https://www.marketaux.com/pricing) 2026-12-23 확인, 2026-10-28에는 100회). 일반 약관은 개인·비상업 이용 | 제목·설명·링크·점수만 저장, 본문 미저장 |
+| [Marketaux](https://www.marketaux.com/tos) | 무료 하루 25회·요청당 3건([가격표](https://www.marketaux.com/pricing) 2026-12-23 확인, 2026-10-28에는 100회). 일반 약관은 개인·비상업 이용 | 제목·매체·게시 시각·링크·언어·점수 등을 스냅샷(최근 7일)과 계속 쌓는 기사 장부에 저장. 매체 설명(최대 300자)은 스냅샷에는 넣고 장부에는 넣지 않음. 본문 미저장 |
 | [GDELT DOC 2.0](https://www.gdeltproject.org/about.html) | 키 불필요. 상업 이용·재배포 허용, **인용·링크 필수** | 화면에 GDELT Project 출처와 링크 표시, 예약 수집 때만 5초당 1회 이하 요청 |
 | [Gemini API 무료 등급](https://ai.google.dev/gemini-api/terms) | 무료 등급 입력·출력은 Google 제품 개선에 쓰이고 사람이 검토할 수 있음. 18세 이상, EEA 사용자 대상 서비스는 유료 등급 필요, 금융 자문으로 의존 금지 | 공개 뉴스 제목·설명만 전송, 투자 권유 차단, **결제 계정을 연결하지 않음** |
 | [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) | Free 플랜 하루 10,000 Neurons, 초과 시 오류(과금 없음), 00:00 UTC 초기화. 고객 콘텐츠로 학습하지 않음 | Free 플랜 유지, 요약은 Gemini가 맡아 사용량 절약 |
