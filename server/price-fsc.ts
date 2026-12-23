@@ -22,9 +22,13 @@ import {
 } from './price-wire.js';
 
 export const FSC_ORIGIN = 'https://apis.data.go.kr';
+/**
+ * The V3 services, opened on 2026-12-17; the same notice keeps V2 for 90 days (until about 2027-03-17).
+ * Every request value and response field read here has the same name in both.
+ */
 export const FSC_PATHS = {
-  stock: '/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2',
-  etf: '/1160100/GetSecuritiesProductInfoService_V2/getETFPriceInfo_V2',
+  stock: '/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3',
+  etf: '/1160100/GetSecuritiesProductInfoService_V3/getETFPriceInfo_V3',
 } as const;
 export const FSC_ROWS = 3000;
 export const FSC_MIN_GAP_MS = 1000;

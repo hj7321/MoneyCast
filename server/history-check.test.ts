@@ -68,14 +68,14 @@ function fakeProviders(options: FakeOptions = {}): Handler {
     const p = url.searchParams;
     if (url.host === HOSTS.fsc) {
       const early = p.get('beginBasDt') === '19800101';
-      if (url.pathname.endsWith('getStockPriceInfo_V2')) {
+      if (url.pathname.endsWith('getStockPriceInfo_V3')) {
         const code = p.get('likeSrtnCd')!;
         const dates = code === '035720' ? ['2021-04-12', '2021-04-15', '2021-04-16'] : early ? options.earlyRows ?? ['2020-01-02', '2020-01-03'] : RECENT;
         // A different code containing the queried one must be dropped.
         const rows = [...fscRows(code, dates), ...fscRows(`9${code.slice(1)}`, dates.slice(0, 1))];
         return fscEnvelope(rows, total(rows));
       }
-      if (url.pathname.endsWith('getETFPriceInfo_V2')) {
+      if (url.pathname.endsWith('getETFPriceInfo_V3')) {
         const rows = fscRows('069500', early ? ['2020-01-02'] : RECENT, close => ({ bssIdxIdxNm: '코스피 200', bssIdxClpr: String(close) }));
         return fscEnvelope(rows, total(rows));
       }
@@ -162,10 +162,10 @@ test('planned calls carry the specified paths, windows and conditions', () => {
     massiveFrom: '2024-11-11', massiveTo: '2026-11-09', w0: '2024-11-10T23:50:00', w1: '2026-11-08T23:50:00',
   });
   const plan = new Map(buildPlan(dates).map(call => [call.id, call]));
-  assert.equal(plan.get('F1')!.path, '/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2');
+  assert.equal(plan.get('F1')!.path, '/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3');
   assert.deepEqual(plan.get('F1')!.params, { likeSrtnCd: '005930', beginBasDt: '20230101', endBasDt: '20261112', numOfRows: '2000', pageNo: '1', resultType: 'json' });
-  assert.equal(plan.get('F5')!.path, '/1160100/GetSecuritiesProductInfoService_V2/getETFPriceInfo_V2');
-  assert.equal(plan.get('F9')!.path, '/1160100/GetMarketIndexInfoService_V2/getStockMarketIndex_V2');
+  assert.equal(plan.get('F5')!.path, '/1160100/GetSecuritiesProductInfoService_V3/getETFPriceInfo_V3');
+  assert.equal(plan.get('F9')!.path, '/1160100/GetMarketIndexInfoService_V3/getStockMarketIndex_V3');
   assert.equal(plan.get('F7')!.params.endBasDt, '20230101');
   assert.ok(plan.get('F10')!.conditional && plan.get('M11')!.conditional && plan.get('M12')!.conditional);
   assert.equal(plan.get('M1')!.path, '/v2/aggs/ticker/AAPL/range/1/day/2024-11-11/2026-11-09');
@@ -778,7 +778,7 @@ test('provider text reaches the console without control or direction-override ch
   const base = fakeProviders();
   const h = harness(async (url, init) => {
     const response = await base(url, init);
-    if (url.host !== HOSTS.fsc || !url.pathname.endsWith('getStockMarketIndex_V2')) return response;
+    if (url.host !== HOSTS.fsc || !url.pathname.endsWith('getStockMarketIndex_V3')) return response;
     const body = await response.json() as { response: { body: { items: { item: Record<string, string>[] } } } };
     for (const item of body.response.body.items.item) item.idxCsf = `KOSPI${esc}[2J${rlo}시리즈`;
     return json(body);

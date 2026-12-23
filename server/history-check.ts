@@ -12,6 +12,7 @@ import {
 import {
   codeToken, createRedactor, etTime, finite, fscDate, fscQuery, instant, isKospi200Name, parseFscBody, parseNum, readBounded, type Redactor,
 } from './price-wire.js';
+import { FSC_PATHS } from './price-fsc.js';
 import { massiveSessionDate } from './price-massive.js';
 
 // The generic wire helpers live in price-wire.ts (shared with the production price adapters); re-exported here
@@ -115,9 +116,9 @@ export interface PlannedCall {
   companyId?: string;
 }
 
-const FSC_STOCK = '/1160100/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2';
-const FSC_ETF = '/1160100/GetSecuritiesProductInfoService_V2/getETFPriceInfo_V2';
-const FSC_INDEX = '/1160100/GetMarketIndexInfoService_V2/getStockMarketIndex_V2';
+// Stock and ETF rows come from the production adapter's addresses, so the two cannot drift apart; only this tool asks for the index.
+const { stock: FSC_STOCK, etf: FSC_ETF } = FSC_PATHS;
+const FSC_INDEX = '/1160100/GetMarketIndexInfoService_V3/getStockMarketIndex_V3';
 export const KR_STOCKS: readonly { code: string; companyId: string }[] = [
   { code: '005930', companyId: 'krx:005930' }, { code: '000660', companyId: 'krx:000660' },
   { code: '035420', companyId: 'krx:035420' }, { code: '005380', companyId: 'krx:005380' },
