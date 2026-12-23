@@ -1,7 +1,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createFscPriceProvider, FSC_MAX_BODY, FSC_MIN_GAP_MS, FSC_ORIGIN, FSC_PATHS, FSC_REQUEST_CAP, FSC_TIMEOUT_MS, fscRequestUrl,
+  createFscPriceProvider, FSC_MAX_BODY, FSC_MIN_GAP_MS, FSC_ORIGIN, FSC_REQUEST_CAP, FSC_TIMEOUT_MS, fscRequestUrl,
 } from './price-fsc.js';
 import { priceIdentity, type PriceFetchRequest, type PriceIdentity } from './price-provider.js';
 import { secretForms } from './price-wire.js';
@@ -62,7 +62,7 @@ test('FSC sends one exact GET per request with the key only in serviceKey, decod
   assert.equal(fsc.requests.length, 1);
   const [{ raw, url, init }] = fsc.requests;
   assert.equal(url.origin, FSC_ORIGIN);
-  assert.equal(url.pathname, FSC_PATHS.stock);
+  assert.equal(url.pathname, '/1160100/GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3');
   assert.deepEqual([...url.searchParams.keys()], ['serviceKey', 'likeSrtnCd', 'beginBasDt', 'endBasDt', 'numOfRows', 'pageNo', 'resultType']);
   assert.equal(url.searchParams.get('serviceKey'), DECODED);
   assert.ok(raw.includes(`serviceKey=${ENCODED}&`), 'the Encoding key is decoded once and encoded once');
@@ -85,7 +85,7 @@ test('FSC sends one exact GET per request with the key only in serviceKey, decod
 
   const etf = harness(() => envelope(rows(KODEX, DATES)));
   assert.equal((await etf.provider.fetch(request(KODEX), FAR)).code, 'ok');
-  assert.equal(etf.requests[0]!.url.pathname, FSC_PATHS.etf);
+  assert.equal(etf.requests[0]!.url.pathname, '/1160100/GetSecuritiesProductInfoService_V3/getETFPriceInfo_V3');
   assert.equal(etf.requests[0]!.url.searchParams.get('likeSrtnCd'), '069500');
   assert.equal(fscRequestUrl(DECODED, request(SAMSUNG)), fsc.requests[0]!.raw);
 });
