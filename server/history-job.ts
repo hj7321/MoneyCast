@@ -32,7 +32,7 @@ import { SNAPSHOT_POOL_LIMIT, createBlobSnapshotStore, type CompanySnapshot, typ
 // - HISTORY_INSIGHTS is enforced by the route; this module never reads it at run time.
 // - runHistoryJob never throws, never logs, and returns a summary whose strings have
 //   every price-key, cron-secret and Blob-token form redacted. The route logs one
-//   history_run line per run (historyRunLogLine: counts, ids and fixed codes only).
+//   history_run line per run (historyRunLogLine: counts, ids, fixed codes and price dates only).
 // - At most DAILY_WRITE_CAP Blob writes per KST day. The count lives in the ledger
 //   head's journal, and every writing run first makes one conditional write on the
 //   head it read (ifMatch; createOnly only when there is none or a new month starts;
@@ -996,6 +996,27 @@ const logText = (value: unknown): string | null =>
 /** A count or time as a finite number, a flag as a boolean; anything else (an object, a text) prints as null. */
 const logCount = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const logFlag = (value: unknown): boolean | null => typeof value === 'boolean' ? value : null;
+/** A session date as the price series write it; anything else prints as null. */
+const logDate = (value: unknown): string | null => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+
+const LOG_MARKET: Readonly<Record<Exchange, 'KR' | 'US'>> = { KRX: 'KR', NASDAQ: 'US' };
+/**
+ * Each market's newest price date once this run's fetches are merged (before prices.json is written), and the
+ * instruments whose own last date is older or missing. A price counted ok can bring nothing new (an answer with no usable
+ * row is ok too), so only the dates tell whether prices came. A whole market that is late has an old date and none behind.
+ */
+function logPriceDates(prices: NonNullable<HistoryJobSummary['prices']>) {
+  const lastDate: Record<'KR' | 'US', string | null> = { KR: null, US: null };
+  const dated = Object.entries(prices).flatMap(([key, item]) => {
+    const identity = priceIdentity(key);
+    return identity ? [{ key, market: LOG_MARKET[identity.exchange], date: logDate(item?.lastDate) }] : [];
+  });
+  for (const { market, date } of dated) {
+    const newest = lastDate[market];
+    if (date !== null && (newest === null || date > newest)) lastDate[market] = date;
+  }
+  return { lastDate, behind: dated.filter(({ market, date }) => date !== lastDate[market]) };
+}
 
 /** What the log line shows of a summary, each list cut to `keep` items. */
 function runLogFields(summary: HistoryJobSummary, keep: number): Record<string, unknown> {
@@ -1005,6 +1026,7 @@ function runLogFields(summary: HistoryJobSummary, keep: number): Record<string, 
     return items.slice(0, keep);
   };
   const { ledger, prices, stats, frozen, shadow, writes } = summary;
+  const dates = prices ? logPriceDates(prices) : null;
   const statusCounts = new Map<string, number>();
   for (const status of Object.values(stats?.statuses ?? {})) statusCounts.set(status, (statusCounts.get(status) ?? 0) + 1);
   const fields = {
@@ -1015,10 +1037,11 @@ function runLogFields(summary: HistoryJobSummary, keep: number): Record<string, 
       snapshotsMissing: logCount(ledger.snapshots.missing.length), snapshotsUnreadable: logCount(ledger.snapshots.unreadable.length),
       gapsAdded: logCount(ledger.gapsAdded.length), rolledOver: logFlag(ledger.rolledOver),
     },
-    prices: prices ? {
+    prices: prices && dates ? {
       ok: Object.values(prices).filter(item => item?.code === 'ok').length,
       failed: Object.fromEntries(take(Object.entries(prices).filter(([, item]) => item?.code !== 'ok'))
         .map(([key, item]) => [logText(key), logText(item?.code)])),
+      lastDate: dates.lastDate, behind: Object.fromEntries(take(dates.behind).map(({ key, date }) => [logText(key), date])),
     } : null,
     stats: stats ? {
       computed: logCount(stats.computed.length), failed: take(stats.failed).map(logText),
@@ -1038,7 +1061,7 @@ function runLogFields(summary: HistoryJobSummary, keep: number): Record<string, 
 }
 
 /**
- * The run's one line for the function log: 'history_run ' + JSON of its counts, codes, ids and file names. The summary
+ * The run's one line for the function log: 'history_run ' + JSON of its counts, codes, ids, price dates and file names. The summary
  * is already redacted to those; run id, start and end times and provider text are left out. Whatever the summary holds,
  * the line has only numbers, booleans, nulls and texts of LOG_TEXT_MAX safe characters, is at most
  * HISTORY_RUN_LOG_MAX_CHARS long, and is returned without a throw.
