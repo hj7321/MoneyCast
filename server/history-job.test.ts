@@ -1343,13 +1343,16 @@ test('historyRunLogLine: one line of counts, codes and file names whose JSON par
       head: '2026-11', entries: 2, newEntries: 2, changedEntries: 0, rejectedEntries: 0,
       snapshotsMissing: 0, snapshotsUnreadable: 0, gapsAdded: 0, rolledOver: false,
     },
-    prices: { ok: Object.keys(summary.prices!).length - 1, failed: { 'nasdaq:QQQ': 'timeout' } },
+    prices: {
+      ok: Object.keys(summary.prices!).length - 1, failed: { 'nasdaq:QQQ': 'timeout' },
+      lastDate: { KR: '2026-11-10', US: '2026-11-10' }, behind: { 'nasdaq:QQQ': null },
+    },
     stats: { computed: 2, failed: summary.stats!.failed, statusCounts },
     frozen: json(summary.frozen), shadow: { recorded: 4, kept: 0 },
     writes: { usedBefore: 0, allowance: 7, done: summary.writes.done, deferred: [], failed: [] },
   });
   // Left out: the run id, its times and anything a provider said.
-  for (const key of ['runId', 'startedAt', 'finishedAt', 'providerCode', 'lastDate', 'newBars', 'ms', 'truncated']) {
+  for (const key of ['runId', 'startedAt', 'finishedAt', 'providerCode', 'newBars', 'ms', 'truncated']) {
     assert.ok(!line.includes(`"${key}"`), key);
   }
   assert.ok(!line.includes(summary.runId));
@@ -1360,6 +1363,10 @@ test('historyRunLogLine: one line of counts, codes and file names whose JSON par
   huge.ledger.head = 'x'.repeat(5_000);
   huge.prices = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`krx:${String(i).padStart(6, '0')}`,
     { code: 'provider_error', providerCode: null, newBars: 0, lastDate: null, ms: 0 }]));
+  // Nine of the eleven real instruments are behind their market's newest date.
+  for (const [i, key] of [...FETCH_ORDER.fsc, ...FETCH_ORDER.massive].entries()) {
+    huge.prices[key] = { code: 'ok', providerCode: null, newBars: 0, lastDate: `2026-11-${String(i + 1).padStart(2, '0')}`, ms: 0 };
+  }
   huge.writes.done = Array.from({ length: 400 }, (_, i) => `shadow/${2000 + i}.json`);
   huge.writes.deferred = Array.from({ length: 400 }, (_, i) => `daily/${2000 + i}.json`);
   huge.writes.failed = Array.from({ length: 400 }, (_, i) => ({ file: `weekly/${2000 + i}.json`, code: 'write_failed' }));
@@ -1373,6 +1380,8 @@ test('historyRunLogLine: one line of counts, codes and file names whose JSON par
   assert.deepEqual([cutFields.mode, cutFields.status], ['full', summary.status]);
   assert.ok(cutFields.errors.length > 0 && cutFields.errors.length < 400, String(cutFields.errors.length));
   assert.ok(Object.keys(cutFields.prices.failed).length < 400 && cutFields.writes.failed.length < 400);
+  assert.deepEqual(cutFields.prices.lastDate, { KR: '2026-11-05', US: '2026-11-11' });
+  assert.ok(Object.keys(cutFields.prices.behind).length < 9, cut);
   assert.ok(cutFields.writes.deferred.length < 400 && cutFields.stats.failed.length < 400 && Object.keys(cutFields.stats.statusCounts).length < 400, cut);
   assert.equal(cutFields.ledger.head, 'x'.repeat(40));
   // Whatever reaches it, it answers with one parseable line.
@@ -1404,6 +1413,9 @@ test('historyRunLogLine prints only numbers, booleans, nulls and short safe text
   odd.ledger.head = '2026-11\n"},"injected":"\u2028\u0000\\';
   odd.errors = ['write_failed\r\nsecond line', 'ledger_conflict'];
   odd.writes.failed = [{ file: 'stats.json', code: { token } }, null];
+  odd.prices['krx:005930'].lastDate = { token };
+  odd.prices['nasdaq:AAPL'].lastDate = '2026-11-10\n';
+  odd.prices['arca:SPY'].lastDate = token;
   const line = historyRunLogLine(odd as unknown as HistoryJobSummary);
   assert.match(line, /^history_run \{[\x20-\x7e]*\}$/, 'one line of printable ASCII');
   assert.ok(line.length <= HISTORY_RUN_LOG_MAX_CHARS && !line.includes('fixture-blob-token') && !line.includes('"truncated"'), line);
@@ -1414,6 +1426,8 @@ test('historyRunLogLine prints only numbers, booleans, nulls and short safe text
   assert.equal(fields.injected, undefined);
   assert.deepEqual(fields.errors, ['write_failed??second?line', 'ledger_conflict']);
   assert.deepEqual(fields.writes.failed, [{ file: 'stats.json', code: null }, { file: null, code: null }]);
+  assert.deepEqual(fields.prices.lastDate, { KR: '2026-11-10', US: '2026-11-10' });
+  assert.deepEqual(fields.prices.behind, { 'krx:005930': null, 'nasdaq:AAPL': null, 'arca:SPY': null });
   assert.deepEqual([fields.mode, fields.status, fields.ledger.changedEntries, fields.shadow.recorded], ['full', summary.status, 0, 4]);
   // Every text in it, key or value, is at most 40 characters of those codes, ids and file names use.
   const texts: string[] = [];
@@ -1430,6 +1444,33 @@ test('historyRunLogLine prints only numbers, booleans, nulls and short safe text
   assert.equal(historyRunLogLine(throwing), `history_run {"mode":"full","status":"${summary.status}","truncated":true}`);
   const hostile = { get mode() { throw new Error('mode'); } } as unknown as HistoryJobSummary;
   assert.equal(historyRunLogLine(hostile), 'history_run {"mode":null,"status":null,"truncated":true}');
+});
+
+test('the history_run line dates the last price of each market, which an ok answer without a new price does not move', async () => {
+  // Regression: 'ok' also counts an answer with no usable row, so the line of the first run on the V3 endpoints
+  // (2026-12-24) could not show whether the Korean prices had arrived.
+  const w = world({ companies: TWO });
+  const isKr = (key: string) => key.startsWith('krx:');
+  const pricesOf = async (mode: HistoryJobMode, startMs: number, transform: NonNullable<FakeOptions['transform']> = (_key, bars) => bars) => {
+    const summary = await w.run(mode, startMs, { priceProviders: fakeProviders(w.clock, { transform }) });
+    return (JSON.parse(historyRunLogLine(summary).slice('history_run '.length)) as Record<string, any>).prices;
+  };
+  const without = (date: string, match: (key: string) => boolean): NonNullable<FakeOptions['transform']> =>
+    (key, bars) => match(key) ? bars.filter(bar => bar.date !== date) : bars;
+  const expected = (KR: string, US: string, behind: Record<string, string> = {}) => ({ ok: 11, failed: {}, lastDate: { KR, US }, behind });
+  // 15:20 KST: the previous session of both markets is published.
+  assert.deepEqual(await pricesOf('full', at('2026-11-11T06:20:00Z')), expected('2026-11-10', '2026-11-10'));
+  // The new Korean session is not in the answers, then the answers are empty: ok either way, but the date stays.
+  assert.deepEqual(await pricesOf('full', at('2026-11-12T06:20:00Z'), without('2026-11-11', isKr)), expected('2026-11-10', '2026-11-11'));
+  assert.deepEqual(await pricesOf('full', at('2026-11-13T06:20:00Z'), (key, bars) => isKr(key) ? [] : bars), expected('2026-11-10', '2026-11-12'));
+  // Caught up on the next trading day but for the benchmark, which is named with its own date.
+  assert.deepEqual(await pricesOf('full', at('2026-11-16T06:20:00Z'), without('2026-11-13', key => key === 'krx:069500')),
+    expected('2026-11-13', '2026-11-13', { 'krx:069500': '2026-11-12' }));
+  // A ledger run fetches no prices; a full run whose providers could not be made has no dates.
+  assert.equal(await pricesOf('ledger', at('2026-11-16T12:20:00Z')), null);
+  const none = await w.run('full', at('2026-11-17T06:20:00Z'), { priceProviders: () => { throw new Error('providers'); } });
+  assert.deepEqual((JSON.parse(historyRunLogLine(none).slice('history_run '.length)) as Record<string, any>).prices,
+    { ok: 0, failed: {}, lastDate: { KR: null, US: null }, behind: {} });
 });
 
 // ---------------------------------------------------------------------------
