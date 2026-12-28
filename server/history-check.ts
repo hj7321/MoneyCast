@@ -14,6 +14,7 @@ import {
 } from './price-wire.js';
 import { FSC_PATHS } from './price-fsc.js';
 import { massiveSessionDate } from './price-massive.js';
+import { COLLECTED_PROVIDERS } from './price-provider.js';
 
 // The generic wire helpers live in price-wire.ts (shared with the production price adapters); re-exported here
 // under their step-3 names so the check tool's API is unchanged.
@@ -24,6 +25,11 @@ export {
 
 export type HistoryProvider = 'fsc' | 'massive' | 'marketaux';
 export const PROVIDERS: readonly HistoryProvider[] = ['fsc', 'massive', 'marketaux'];
+/**
+ * The providers a run asks. Massive is out since 2026-12-28, as in the daily job (COLLECTED_PROVIDERS): its free plan does
+ * not cover this use, so parseArgs refuses it by name as well. Its checks stay for a licensed plan.
+ */
+export const DEFAULT_PROVIDERS: readonly HistoryProvider[] = PROVIDERS.filter(id => id === 'marketaux' || COLLECTED_PROVIDERS.includes(id));
 export const CAPS: Readonly<Record<HistoryProvider, number>> = { fsc: 10, massive: 12, marketaux: 20 };
 export const ENV_KEYS: Readonly<Record<HistoryProvider, string>> = {
   fsc: 'KR_PRICE_API_KEY', massive: 'US_PRICE_API_KEY', marketaux: 'MARKETAUX_API_TOKEN',
@@ -179,7 +185,7 @@ function company(id: string): Company {
   return found;
 }
 
-export function buildPlan(dates: CheckDates, only: readonly HistoryProvider[] = PROVIDERS): PlannedCall[] {
+export function buildPlan(dates: CheckDates, only: readonly HistoryProvider[] = DEFAULT_PROVIDERS): PlannedCall[] {
   const plan: PlannedCall[] = [];
   if (only.includes('fsc')) {
     KR_STOCKS.forEach((stock, index) => plan.push({
@@ -1039,6 +1045,7 @@ export function parseArgs(argv: readonly string[]): HistoryCheckOptions | { erro
     if (value === undefined) return { error: 'unknown_argument' };
     const names = value.split(',').map(name => name.trim()).filter(Boolean);
     if (!names.length || names.some(name => !(PROVIDERS as readonly string[]).includes(name))) return { error: 'unknown_provider' };
+    if (names.some(name => !(DEFAULT_PROVIDERS as readonly string[]).includes(name))) return { error: 'provider_not_collected' };
     only = names as HistoryProvider[];
   }
   return { live, ...(only ? { only } : {}) };
@@ -1158,15 +1165,15 @@ export async function runHistoryCheck(deps: HistoryCheckDeps, options: HistoryCh
   try {
     const nowMs = deps.now();
     const dates = deriveDates(nowMs);
-    const only = options.only ?? PROVIDERS;
+    const only = options.only ?? DEFAULT_PROVIDERS;
     const plan = buildPlan(dates, only);
     const keysPresent = Object.fromEntries(PROVIDERS.map(provider => [ENV_KEYS[provider], !!keys[provider]]));
     out(`[history:check] ${options.live ? '실제 호출 모드 (--live)' : '시험 실행 (네트워크 호출 0회, 파일 쓰기 없음)'}`);
-    out(`기준 시각 ${dates.nowIso} · KST ${dates.kstToday} · ET ${dates.etToday} · 금융위 endBasDt ${dates.fscEnd} · Massive ${dates.massiveFrom}~${dates.massiveTo} · Marketaux ${dates.w0}~${dates.w1} UTC`);
-    out(`키 설정 여부: ${Object.entries(keysPresent).map(([name, present]) => `${name}=${present}`).join(' · ')}`);
+    out(`기준 시각 ${dates.nowIso} · KST ${dates.kstToday} · ET ${dates.etToday} · 금융위 endBasDt ${dates.fscEnd}${only.includes('massive') ? ` · Massive ${dates.massiveFrom}~${dates.massiveTo}` : ''} · Marketaux ${dates.w0}~${dates.w1} UTC`);
+    out(`키 설정 여부: ${PROVIDERS.filter(provider => only.includes(provider)).map(provider => `${ENV_KEYS[provider]}=${!!keys[provider]}`).join(' · ')}`);
     if (!options.live) {
       printPlan(out, plan);
-      out('실제 점검은 --live 로 실행합니다. 일부 제공자만: --only fsc,massive,marketaux');
+      out(`실제 점검은 --live 로 실행합니다. 일부 제공자만: --only ${DEFAULT_PROVIDERS.join(',')}`);
       if (unsafeEnv) out(`주의: ${unsafeEnv.name}가 설정되어 있어 --live는 실행되지 않습니다. ${unsafeEnv.name}를 비운 뒤 실행하세요.`);
       return { mode: 'dry_run', plan, summary: null, outputs: [] };
     }

@@ -21,8 +21,8 @@ import {
 } from './history-store.js';
 import { dayTargetWindow, localDate, weekTargetWindow, type Exchange } from './market-calendar.js';
 import {
-  FETCH_ORDER, barAvailability, companyPriceIdentities, createPriceProviders, fetchRange, lastAvailableDate, mergePriceSeries,
-  priceIdentity,
+  COLLECTED_PROVIDERS, FETCH_ORDER, barAvailability, companyPriceIdentities, createPriceProviders, fetchRange, lastAvailableDate,
+  mergePriceSeries, priceIdentity, retiredOutcomes,
   type PriceFetchResult, type PriceProvider, type PriceProviderId, type PriceSeries,
 } from './price-provider.js';
 import { createRedactor, type Redactor } from './price-wire.js';
@@ -43,8 +43,13 @@ import { SNAPSHOT_POOL_LIMIT, createBlobSnapshotStore, type CompanySnapshot, typ
 // - Computation uses one clock (computeAt, taken after prices); replaying the
 //   stored files at that clock gives the same statistics (observation gaps carry
 //   detectedAt, bars firstFetchedAt, frozen outcomes frozenAt).
-// - stats.json is written last, so a stats.json dated today means every other
-//   file of that run was attempted, and a rerun the same day stops at once.
+// - stats.json is written last of the run's own files, so a stats.json dated today
+//   means every one of them was attempted, and a rerun the same day stops at once.
+// - Nothing from a provider outside COLLECTED_PROVIDERS is asked, used or written
+//   again. Every run drops its series and outcomes from what it reads, before it
+//   computes, and a full run also rewrites the files that still hold some: its own as
+//   usual, any other after stats.json with what is left of the day's writes. What a
+//   file holds decides, never a flag, so the next full run goes on where one stopped.
 
 export type HistoryMode = 'off' | 'collect' | 'on';
 
@@ -67,6 +72,8 @@ export interface HistoryJobDeps {
   randomId: () => string;
   redactKeys: readonly (string | undefined)[];
   limits?: HistoryJobLimits;
+  /** Providers asked and kept; COLLECTED_PROVIDERS when absent. */
+  collected?: readonly PriceProviderId[];
 }
 
 export type HistoryJobStatus = 'done' | 'partial' | 'already_done' | 'failed' | 'not_configured';
@@ -91,6 +98,15 @@ export interface HistoryJobSummary {
   /** casesDeferred: completed cases left for a later run by the per-run patch budget. */
   frozen: { weekly: number; daily: number; cases: number; casesDeferred: number } | null;
   shadow: { recorded: number; kept: number } | null;
+  /**
+   * What this run took out of the stored files because its provider is no longer collected, counted once the write of the
+   * file succeeded: price series, companies' statistics, frozen weekly and daily outcomes, outcomes of ledger articles.
+   */
+  removed: {
+    prices: number; stats: number; weekly: number; daily: number; cases: number;
+    /** Files that still hold some, or that could not be read; null when the run did not look at every file (ledger runs never do). */
+    left: string[] | null;
+  };
   writes: { cap: number; usedBefore: number; allowance: number; done: string[]; deferred: string[]; failed: Array<{ file: string; code: string }> };
 }
 
@@ -110,9 +126,14 @@ export const LEDGER_ROLLOVER_BYTES = 4 * 1024 * 1024;
 export const MAX_PATCH_BYTES_PER_RUN = 2 * 1024 * 1024;
 export const LEDGER_PROBE_MONTHS = 36;
 export const READ_CONCURRENCY = 4;
-/** Checkpoints from the run start (spec 5.7); Vercel stops the function at 300 s. */
+/**
+ * Checkpoints from the run start (spec 5.7); Vercel stops the function at 300 s. cleanupStart: rewriting a file only to
+ * remove values asks the store up to five times, each for at most STORE_TIMEOUT_MS: head, get and put, then head and get
+ * again when the put comes back as a conflict.
+ */
 export const FULL_BUDGET_MS = {
-  load: 45_000, pricesAfterLoad: 110_000, pricesEnd: 160_000, compute: 60_000, computeEnd: 220_000, headStart: 240_000, lastWriteStart: 270_000,
+  load: 45_000, pricesAfterLoad: 110_000, pricesEnd: 160_000, compute: 60_000, computeEnd: 220_000, cleanupStart: 190_000,
+  headStart: 240_000, lastWriteStart: 270_000,
 } as const;
 export const LEDGER_BUDGET_MS = { load: 30_000, headStart: 35_000 } as const;
 export const SNAPSHOT_READ_TIMEOUT_MS = 20_000;
@@ -229,6 +250,19 @@ export function selectWrites(changed: ReadonlySet<HistoryFileKind>, allowance: n
   return { selected: WRITE_ORDER.filter(kind => chosen.has(kind)), deferred: candidates.filter(kind => !chosen.has(kind)) };
 }
 
+/** `entries` without the outcomes `retired` tells, and how many those were; no entry is dropped. */
+export function withoutRetiredOutcomes(entries: readonly LedgerEntry[],
+  retired: (priceBasisVersion: string) => boolean): { entries: LedgerEntry[]; removed: number } {
+  let removed = 0;
+  const kept = entries.map(entry => {
+    if (!entry.outcome || !retired(entry.outcome.priceBasisVersion)) return entry;
+    removed += 1;
+    const { outcome: _outcome, ...rest } = entry;
+    return rest;
+  });
+  return { entries: kept, removed };
+}
+
 /** First frozen record per (company, price-basis version, key). */
 export interface FrozenIndex { weekly: Map<string, FrozenWeeklyRecord>; daily: Map<string, FrozenDailyRecord> }
 
@@ -311,7 +345,8 @@ export function companyStatsInput(context: CompanyStatsContext): CompanyStatsInp
     // fetched (no key, provider down since the start) is price_unavailable.
     identityVerified: own === null || own.lastAttempt.code !== 'identity_mismatch',
     priceAvailable: (own?.bars.length ?? 0) > 0,
-    sources: { news: [...news].sort().slice(0, 8), price: { label: ids.stock.sourceLabel, adjustment: ids.stock.adjustment } },
+    // A source that gave no price is not named.
+    sources: { news: [...news].sort().slice(0, 8), price: own ? { label: ids.stock.sourceLabel, adjustment: ids.stock.adjustment } : null },
   };
 }
 
@@ -462,6 +497,12 @@ function failedFetch(key: string, attemptedAtMs: number): PriceFetchResult {
   };
 }
 
+/** By file name: what the run found there from a provider no longer collected, until a write of that file succeeds. */
+type Leftovers = Map<string, { kind: Exclude<keyof HistoryJobSummary['removed'], 'left'>; count: number }>;
+/** By file name: rewrites the file without such values and returns how many it had. */
+type Cleanups = Map<string, () => Promise<number>>;
+const ledgerFile = (segmentId: string): string => `ledger/${segmentId}.json`;
+
 /** Never throws; see the header for the invariants. */
 export async function runHistoryJob(deps: HistoryJobDeps, mode: HistoryJobMode): Promise<HistoryJobSummary> {
   const start = deps.now();
@@ -473,11 +514,13 @@ export async function runHistoryJob(deps: HistoryJobDeps, mode: HistoryJobMode):
     ledger: { head: null, segmentsRead: 0, entries: 0, newEntries: 0, changedEntries: 0, outcomePatches: 0, rejectedEntries: 0,
       snapshots: { read: [], missing: [], unreadable: [] }, gapsAdded: [], rolledOver: false },
     prices: null, stats: null, frozen: null, shadow: null,
+    removed: { prices: 0, stats: 0, weekly: 0, daily: 0, cases: 0, left: null },
     writes: { cap: DAILY_WRITE_CAP, usedBefore: 0, allowance: 0, done: [], deferred: [], failed: [] },
   };
+  const leftovers: Leftovers = new Map();
   let fatal = false;
   try {
-    const outcome = await runStages(deps, mode, start, runId, summary, errors);
+    const outcome = await runStages(deps, mode, start, runId, summary, errors, leftovers);
     if (outcome === 'already_done' || outcome === 'not_configured') summary.status = outcome;
     else if (outcome === 'failed') fatal = true;
   } catch (error) {
@@ -488,6 +531,7 @@ export async function runHistoryJob(deps: HistoryJobDeps, mode: HistoryJobMode):
   summary.finishedAt = iso(end);
   summary.elapsedMs = end - start;
   summary.errors = [...errors].sort();
+  if (summary.removed.left) summary.removed.left = [...leftovers.keys()].sort();
   if (summary.status !== 'already_done' && summary.status !== 'not_configured') {
     summary.status = fatal ? 'failed' : errors.size ? 'partial' : 'done';
   }
@@ -499,7 +543,7 @@ export async function runHistoryJob(deps: HistoryJobDeps, mode: HistoryJobMode):
 type StageResult = 'ran' | 'already_done' | 'not_configured' | 'failed';
 
 async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: number, runId: string,
-  summary: HistoryJobSummary, errors: Set<HistoryJobError>): Promise<StageResult> {
+  summary: HistoryJobSummary, errors: Set<HistoryJobError>, leftovers: Leftovers): Promise<StageResult> {
   const { store, now } = deps;
   if (!store) { errors.add('store_not_configured'); return 'not_configured'; }
   const full = mode === 'full';
@@ -510,6 +554,14 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
   const headDeadline = start + (full ? FULL_BUDGET_MS.headStart : LEDGER_BUDGET_MS.headStart);
   const lastWriteStart = start + (full ? FULL_BUDGET_MS.lastWriteStart : LEDGER_BUDGET_MS.headStart);
   const checkLoad = () => { if (now() > loadDeadline) throw new JobStop('ledger_load_timeout'); };
+  const collected = deps.collected ?? COLLECTED_PROVIDERS;
+  const retired = retiredOutcomes(collected);
+  const cleanups: Cleanups = new Map();
+  /** Statistics with figures from a provider no longer collected; without a price date a company has none. */
+  const retiredStats = (stats: CompanyStats): boolean => {
+    const provider = companyPriceIdentities(stats.companyId)?.stock.provider;
+    return provider !== undefined && !collected.includes(provider) && stats.dataAsOf.lastPriceDate !== null;
+  };
 
   // 1. Idempotency (full mode): today's stats.json means the day's job is done.
   let previousStats: StatsFile | null = null;
@@ -518,16 +570,39 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
       const stored = await store.readStats({ fresh: true });
       if (stored && kstDate(Date.parse(stored.value.computedAt)) === kst) return 'already_done';
       previousStats = stored?.value ?? null;
+      const count = Object.values(previousStats?.companies ?? {}).filter(retiredStats).length;
+      if (count) leftovers.set(STATS_FILE, { kind: 'stats', count });
     } catch {
       errors.add('stats_unreadable');
+      leftovers.set(STATS_FILE, { kind: 'stats', count: 0 });
     }
   }
 
-  // 2. Ledger: head, other segments, fold.
+  // 2. Ledger: head, other segments, fold. Retired outcomes go before the fold, in ledger runs too: one left in any
+  // segment would come back into the merged entry and, with the next change of that article, into the head.
+  const cleanSegment = async (id: string): Promise<number> => {
+    // Read again: only a fresh read's etag may feed ifMatch. The segment keeps its state but for the write token, which
+    // tells a put of this run that landed yet came back as a conflict from another run's.
+    const stored = await store.readLedgerSegment(id, { fresh: true });
+    if (!stored) throw new HistoryStoreError('unreadable', ledgerFile(id));
+    const { entries, removed } = withoutRetiredOutcomes(stored.value.entries, retired);
+    if (removed) {
+      await store.writeLedgerSegment({ ...stored.value, writtenAt: iso(now()), state: { ...stored.value.state, writeToken: runId }, entries },
+        { kind: 'ifMatch', etag: stored.etag });
+    }
+    return removed;
+  };
+  const usable = (segment: LedgerSegmentFile): LedgerSegmentFile => {
+    const { entries, removed } = withoutRetiredOutcomes(segment.entries, retired);
+    if (!removed) return segment;
+    leftovers.set(ledgerFile(segment.segment), { kind: 'cases', count: removed });
+    return { ...segment, entries };
+  };
   let head: StoredFile<LedgerSegmentFile> | null;
   try {
     checkLoad();
     head = await store.findLedgerHead(month, LEDGER_PROBE_MONTHS);
+    if (head) head = { ...head, value: usable(head.value) };
   } catch (error) {
     errors.add(error instanceof JobStop ? error.code : ledgerError(error));
     return 'failed';
@@ -543,8 +618,11 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
     segments = await mapLimit(otherIds, READ_CONCURRENCY, async id => {
       checkLoad();
       const segment = await store.readLedgerSegment(id);
-      if (!segment) throw new HistoryStoreError('unreadable', `ledger/${id}.json`);
-      return segment.value;
+      if (!segment) throw new HistoryStoreError('unreadable', ledgerFile(id));
+      const value = usable(segment.value);
+      // Not for the head: a run writes it itself or, when a new month starts, the next run finds it here.
+      if (value !== segment.value) cleanups.set(ledgerFile(id), () => cleanSegment(id));
+      return value;
     });
   } catch (error) {
     errors.add(error instanceof JobStop ? error.code : ledgerError(error));
@@ -623,7 +701,7 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
     // Observation-only changes ride along with the next write ("새 기사가 있을 때만").
     if (!changedKeys.size) return 'ran';
     return writeStage({ deps, store, mode, kst, month, start, runId, head, state, observations, current, changedKeys, indexOf,
-      headDeadline, lastWriteStart, summary, errors, files: new Map() });
+      headDeadline, lastWriteStart, summary, errors, files: new Map(), leftovers, cleanups: new Map() });
   }
 
   // 6. Prices.
@@ -636,16 +714,19 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
     const code = storeCode(error);
     errors.add(code === 'invalid' || code === 'unsupported_version' ? 'prices_invalid' : 'prices_unreadable');
     pricesWritable = false;
+    leftovers.set(PRICES_FILE, { kind: 'prices', count: 0 });
   }
-  const series: Record<string, PriceSeries> = { ...stored };
-  let pricesChanged = false;
+  const series: Record<string, PriceSeries> = Object.fromEntries(Object.entries(stored).filter(([, item]) => collected.includes(item.provider)));
+  const retiredSeries = Object.keys(stored).length - Object.keys(series).length;
+  if (retiredSeries) leftovers.set(PRICES_FILE, { kind: 'prices', count: retiredSeries });
+  let pricesChanged = retiredSeries > 0;
   summary.prices = {};
   const priceStart = now();
   const laneDeadline = Math.min(priceStart + FULL_BUDGET_MS.pricesAfterLoad, start + FULL_BUDGET_MS.pricesEnd);
   let providers: Record<PriceProviderId, PriceProvider> | null = null;
   try { providers = deps.priceProviders(); } catch { errors.add('price_fetch_failed'); }
   if (providers) {
-    const lanes = (Object.keys(FETCH_ORDER) as PriceProviderId[]).map(async providerId => {
+    const lanes = (Object.keys(FETCH_ORDER) as PriceProviderId[]).filter(id => collected.includes(id)).map(async providerId => {
       const provider = providers![providerId];
       for (const key of FETCH_ORDER[providerId]) {
         const identity = priceIdentity(key);
@@ -681,12 +762,30 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
   let dailyCurrent: FrozenDailyRecord[] = [];
   let weeklyWritable = true;
   let dailyWritable = true;
+  const cleanYear = async <F extends { writtenAt: string; records: Array<{ priceBasisVersion: string }> }>(
+    stored: StoredFile<F> | null, write: (file: F) => Promise<WriteResult>): Promise<number> => {
+    if (!stored) return 0;
+    const records = stored.value.records.filter(record => !retired(record.priceBasisVersion));
+    const removed = stored.value.records.length - records.length;
+    if (removed) await write({ ...stored.value, writtenAt: iso(now()), records });
+    return removed;
+  };
   for (let y = firstYear; y <= year; y += 1) {
     const fresh = y === year;
     for (const kind of ['weekly', 'daily'] as const) {
+      const name = `${kind}/${y}.json`;
       try {
         const file = kind === 'weekly' ? await store.readWeekly(y, { fresh }) : await store.readDaily(y, { fresh });
-        const records = file?.value.records ?? [];
+        const all: Array<FrozenWeeklyRecord | FrozenDailyRecord> = file?.value.records ?? [];
+        const records = all.filter(record => !retired(record.priceBasisVersion));
+        if (records.length < all.length) {
+          leftovers.set(name, { kind, count: all.length - records.length });
+          // This year's file is written with the run's own records.
+          if (!fresh) {
+            cleanups.set(name, async () => kind === 'weekly' ? cleanYear(await store.readWeekly(y, { fresh: true }), v => store.writeWeekly(v))
+              : cleanYear(await store.readDaily(y, { fresh: true }), v => store.writeDaily(v)));
+          }
+        }
         if (kind === 'weekly') {
           weeklyRecords.push(...(records as FrozenWeeklyRecord[]));
           if (fresh) weeklyCurrent = [...(records as FrozenWeeklyRecord[])];
@@ -697,6 +796,7 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
       } catch (error) {
         const code = storeCode(error);
         errors.add(code === 'invalid' || code === 'unsupported_version' ? 'outcomes_invalid' : 'outcomes_unreadable');
+        leftovers.set(name, { kind, count: 0 });
         // Any year: with its records unknown, a "new" freeze could duplicate one of them under a later clock and
         // other values, and the current-year file would carry that copy for good. Nothing of the kind is frozen.
         if (kind === 'weekly') weeklyWritable = false;
@@ -705,6 +805,10 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
     }
   }
   const frozen = frozenIndex(weeklyRecords, dailyRecords);
+  // Every file that can hold a retired value has been read or named. Shadow files cannot: they have no price or return, and
+  // no US verdict in them rests on prices. A verdict takes 40 trading days, more than passed from the ledger's start
+  // (2026-11-14) to the end of the US prices, so all of them are "insufficient" or null.
+  summary.removed.left = [];
   let shadowCurrent: ShadowRecord[] = [];
   let shadowWritable = true;
   try {
@@ -724,7 +828,7 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
   summary.stats = { computed: [], carriedOver: [], failed: [], statuses: {}, ms: {} };
   const carry = (companyId: string) => {
     const previous = previousStats && Object.hasOwn(previousStats.companies, companyId) ? previousStats.companies[companyId] : undefined;
-    if (previous) { statsOut[companyId] = previous; carriedOver.push(companyId); }
+    if (previous && !retiredStats(previous)) { statsOut[companyId] = previous; carriedOver.push(companyId); }
   };
   for (const company of deps.companies) {
     const id = company.id;
@@ -823,14 +927,14 @@ async function runStages(deps: HistoryJobDeps, mode: HistoryJobMode, start: numb
   if (pricesChanged && pricesWritable) {
     files.set('prices', () => store.writePrices({ version: HISTORY_VERSIONS.prices, writtenAt: writtenAt(), series }));
   }
-  if (newDaily.length && dailyWritable) {
+  if ((newDaily.length || leftovers.has(`daily/${year}.json`)) && dailyWritable) {
     files.set('daily', () => store.writeDaily({ version: HISTORY_VERSIONS.outcomes, kind: 'daily', year, writtenAt: writtenAt(), records: [...dailyCurrent, ...newDaily] }));
   }
-  if (newWeekly.length && weeklyWritable) {
+  if ((newWeekly.length || leftovers.has(`weekly/${year}.json`)) && weeklyWritable) {
     files.set('weekly', () => store.writeWeekly({ version: HISTORY_VERSIONS.outcomes, kind: 'weekly', year, writtenAt: writtenAt(), records: [...weeklyCurrent, ...newWeekly] }));
   }
   return writeStage({ deps, store, mode, kst, month, start, runId, head, state, observations, current, changedKeys, indexOf,
-    headDeadline, lastWriteStart, summary, errors, files, year });
+    headDeadline, lastWriteStart, summary, errors, files, leftovers, cleanups, year });
 }
 
 interface WriteStageInput {
@@ -838,14 +942,14 @@ interface WriteStageInput {
   head: StoredFile<LedgerSegmentFile> | null; state: LedgerState; observations: Record<string, ObservationRecord>;
   current: LedgerEntry[]; changedKeys: Set<string>; indexOf: Map<string, number>;
   headDeadline: number; lastWriteStart: number; summary: HistoryJobSummary; errors: Set<HistoryJobError>;
-  files: Map<HistoryFileKind, () => Promise<WriteResult>>; year?: number;
+  files: Map<HistoryFileKind, () => Promise<WriteResult>>; leftovers: Leftovers; cleanups: Cleanups; year?: number;
 }
 
 const fileName = (kind: HistoryFileKind, year: number | undefined, headId: string): string =>
-  kind === 'head' ? `ledger/${headId}.json` : kind === 'stats' ? STATS_FILE : kind === 'prices' ? PRICES_FILE : `${kind}/${year}.json`;
+  kind === 'head' ? ledgerFile(headId) : kind === 'stats' ? STATS_FILE : kind === 'prices' ? PRICES_FILE : `${kind}/${year}.json`;
 
 async function writeStage(input: WriteStageInput): Promise<StageResult> {
-  const { deps, store, mode, kst, month, runId, head, state, summary, errors, files, year } = input;
+  const { deps, store, mode, kst, month, runId, head, state, summary, errors, files, leftovers, year } = input;
   const now = deps.now;
   const used = usedWrites(state.journal, kst);
   const fullDoneToday = state.journal.kstDate === kst && state.journal.fullDone;
@@ -853,6 +957,13 @@ async function writeStage(input: WriteStageInput): Promise<StageResult> {
   summary.writes.usedBefore = used;
   summary.writes.allowance = Math.max(0, allowance);
   const changed = new Set<HistoryFileKind>(['head', ...files.keys()]);
+  /** The file holds nothing more of a provider no longer collected; `count`: what a write of this run took out of it. */
+  const settle = (file: string, count = leftovers.get(file)?.count ?? 0) => {
+    const found = leftovers.get(file);
+    if (!found) return;
+    summary.removed[found.kind] += count;
+    leftovers.delete(file);
+  };
 
   // Head content and target segment.
   const headEntries = (): LedgerEntry[] => {
@@ -882,11 +993,15 @@ async function writeStage(input: WriteStageInput): Promise<StageResult> {
   // The reservation must be one conditional write on the head this run read. A new shard in that head's own month
   // is createOnly on another file, and a duplicate run whose content still fits would rewrite the old head (ifMatch)
   // beside it: both would pass and the new head's journal would miss the other run's writes. So the old head is
-  // sealed first under the same ifMatch (journal and token only, entries unchanged). A new month's first segment
-  // needs no seal: runs that start on the same KST day pick the same id, and createOnly lets one of them through.
+  // sealed first under the same ifMatch (journal and token only; its entries lose nothing but retired outcomes). A new
+  // month's first segment needs no seal: runs that start on the same KST day pick the same id, and createOnly lets one
+  // of them through.
   const seal = sameMonth && !rewriteInPlace;
-  const { selected, deferred } = selectWrites(changed, allowance - (seal ? 1 : 0));
-  journal.writes = used + selected.length + (seal ? 1 : 0);
+  const room = allowance - (seal ? 1 : 0);
+  const { selected, deferred } = selectWrites(changed, room);
+  // Files with nothing new but retired values to lose: only what the run's own files leave of the allowance.
+  const cleanups = [...input.cleanups].sort(([a], [b]) => a < b ? -1 : 1).slice(0, selected.length ? Math.max(0, room - selected.length) : 0);
+  journal.writes = used + selected.length + cleanups.length + (seal ? 1 : 0);
 
   const headFileName = fileName('head', year, targetId);
   if (!selected.length) {
@@ -927,6 +1042,7 @@ async function writeStage(input: WriteStageInput): Promise<StageResult> {
     try {
       await store.writeLedgerSegment(write.value, write.condition);
       summary.writes.done.push(write.file);
+      settle(write.file);
     } catch (error) {
       const code = storeCode(error) ?? 'write_failed';
       errors.add(writeError(code));
@@ -944,6 +1060,7 @@ async function writeStage(input: WriteStageInput): Promise<StageResult> {
     try {
       await files.get(kind)!();
       summary.writes.done.push(name);
+      settle(name);
     } catch (error) {
       const code = storeCode(error) ?? 'write_failed';
       errors.add(code === 'too_large' ? 'too_large' : 'write_failed');
@@ -951,6 +1068,20 @@ async function writeStage(input: WriteStageInput): Promise<StageResult> {
     }
   }
   summary.writes.deferred.push(...deferredNames);
+  for (const [file, clean] of cleanups) {
+    // What is not done, or fails, stays in removed.left: the next full run finds it again.
+    if (now() > input.start + FULL_BUDGET_MS.cleanupStart) break;
+    try {
+      const count = await clean();
+      if (count) summary.writes.done.push(file);
+      // The copy read at the start may have come from a cache: only what the fresh one held was removed now.
+      settle(file, count);
+    } catch (error) {
+      const code = storeCode(error) ?? 'write_failed';
+      errors.add(code === 'too_large' ? 'too_large' : 'write_failed');
+      summary.writes.failed.push({ file, code });
+    }
+  }
   return 'ran';
 }
 
@@ -970,6 +1101,7 @@ export function createHistoryService(env: NodeJS.ProcessEnv = process.env, overr
           // The Blob token is sent to no provider, but a provider answer quoting one would otherwise pass into the summary.
           redactKeys: overrides.redactKeys ?? [env.KR_PRICE_API_KEY, env.US_PRICE_API_KEY, env.CRON_SECRET, env.BLOB_READ_WRITE_TOKEN],
           ...(overrides.limits ? { limits: overrides.limits } : {}),
+          ...(overrides.collected ? { collected: overrides.collected } : {}),
         };
       } catch {
         deps = { store: null, snapshots: null, priceProviders: () => createPriceProviders({}), companies: [], now: Date.now, randomId: randomUUID, redactKeys: [] };
@@ -1003,7 +1135,8 @@ const LOG_MARKET: Readonly<Record<Exchange, 'KR' | 'US'>> = { KRX: 'KR', NASDAQ:
 /**
  * Each market's newest price date once this run's fetches are merged (before prices.json is written), and the
  * instruments whose own last date is older or missing. A price counted ok can bring nothing new (an answer with no usable
- * row is ok too), so only the dates tell whether prices came. A whole market that is late has an old date and none behind.
+ * row is ok too), so only the dates tell whether prices came. A whole market that is late has an old date and none behind;
+ * one whose provider is not collected has no date at all.
  */
 function logPriceDates(prices: NonNullable<HistoryJobSummary['prices']>) {
   const lastDate: Record<'KR' | 'US', string | null> = { KR: null, US: null };
@@ -1025,7 +1158,7 @@ function runLogFields(summary: HistoryJobSummary, keep: number): Record<string, 
     if (items.length > keep) cut = true;
     return items.slice(0, keep);
   };
-  const { ledger, prices, stats, frozen, shadow, writes } = summary;
+  const { ledger, prices, stats, frozen, shadow, removed, writes } = summary;
   const dates = prices ? logPriceDates(prices) : null;
   const statusCounts = new Map<string, number>();
   for (const status of Object.values(stats?.statuses ?? {})) statusCounts.set(status, (statusCounts.get(status) ?? 0) + 1);
@@ -1051,6 +1184,10 @@ function runLogFields(summary: HistoryJobSummary, keep: number): Record<string, 
       weekly: logCount(frozen.weekly), daily: logCount(frozen.daily), cases: logCount(frozen.cases), casesDeferred: logCount(frozen.casesDeferred),
     } : null,
     shadow: shadow ? { recorded: logCount(shadow.recorded), kept: logCount(shadow.kept) } : null,
+    removed: {
+      prices: logCount(removed.prices), stats: logCount(removed.stats), weekly: logCount(removed.weekly), daily: logCount(removed.daily),
+      cases: logCount(removed.cases), left: removed.left ? take(removed.left).map(logText) : null,
+    },
     writes: {
       usedBefore: logCount(writes.usedBefore), allowance: logCount(writes.allowance), done: take(writes.done).map(logText),
       deferred: take(writes.deferred).map(logText),

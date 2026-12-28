@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BlobError, BlobNotFoundError, BlobPreconditionFailedError, type get as blobGet, type head as blobHead, type put as blobPut } from '@vercel/blob';
 import { companies, integrateOutlook, NEWS_CACHE_ANALYSIS_VERSION, type Company, type NewsAnalysis, type NewsArticle } from '@moneycast/core';
 import {
-  DAILY_WRITE_CAP, FULL_MIN_WRITES, FULL_RESERVE_FOR_LEDGER, GDELT_COLLECTION, HISTORY_RUN_LOG_MAX_CHARS, MARKETAUX_COLLECTION,
+  DAILY_WRITE_CAP, FULL_BUDGET_MS, FULL_MIN_WRITES, FULL_RESERVE_FOR_LEDGER, GDELT_COLLECTION, HISTORY_RUN_LOG_MAX_CHARS, MARKETAUX_COLLECTION,
   allowedWrites, companyStatsInput, coverageStartMs, createHistoryService, frozenIndex, historyRunLogLine, kstDate, observationAt,
   observeSnapshot, parseHistoryMode, runHistoryJob, selectWrites, shadowRecordsFor, usedWrites,
   type HistoryFileKind, type HistoryJobDeps, type HistoryJobMode, type HistoryJobSummary,
@@ -11,7 +11,7 @@ import {
 import { entriesFromSnapshot, foldLedger, ledgerKey, mergeLedger, type LedgerEntry } from './history-ledger.js';
 import { companyStats } from './history-stats.js';
 import {
-  HISTORY_VERSIONS, createBlobHistoryStore, createMemoryHistoryStore, parseLedgerSegmentFile,
+  HISTORY_VERSIONS, STORE_TIMEOUT_MS, createBlobHistoryStore, createMemoryHistoryStore, parseLedgerSegmentFile,
   type DailyOutcomesFile, type FrozenDailyRecord, type FrozenWeeklyRecord, type HistoryStore, type LedgerSegmentFile,
   type MemoryHistoryStore, type MemoryStoreOptions, type PricesFile, type ShadowFile, type StatsFile, type StoredPriceSeries,
   type WeeklyOutcomesFile,
@@ -161,6 +161,9 @@ interface World {
   ids: number;
 }
 
+/** Both price providers, as until 2026-12-28. The tests on what production collects now pass `collected: undefined`. */
+const BOTH: readonly PriceProviderId[] = ['fsc', 'massive'];
+
 function world(options: { start?: number; storeOptions?: MemoryStoreOptions; companies?: readonly Company[]; prices?: FakeOptions } = {}): World {
   const c = clock(options.start ?? at('2026-11-11T06:20:00Z'));
   const store = createMemoryHistoryStore({ now: () => c.now(), ...options.storeOptions });
@@ -169,7 +172,7 @@ function world(options: { start?: number; storeOptions?: MemoryStoreOptions; com
     clock: c, store, snapshots, ids: 0,
     deps: overrides => ({
       store, snapshots: { read: async id => snapshots.get(id) ?? null }, priceProviders: fakeProviders(c, options.prices),
-      companies: options.companies ?? companies, now: () => c.now(), randomId: () => `run-${++w.ids}`, redactKeys: [],
+      companies: options.companies ?? companies, now: () => c.now(), randomId: () => `run-${++w.ids}`, redactKeys: [], collected: BOTH,
       ...overrides,
     }),
     async run(mode, startMs, overrides) {
@@ -1349,6 +1352,7 @@ test('historyRunLogLine: one line of counts, codes and file names whose JSON par
     },
     stats: { computed: 2, failed: summary.stats!.failed, statusCounts },
     frozen: json(summary.frozen), shadow: { recorded: 4, kept: 0 },
+    removed: { prices: 0, stats: 0, weekly: 0, daily: 0, cases: 0, left: [] },
     writes: { usedBefore: 0, allowance: 7, done: summary.writes.done, deferred: [], failed: [] },
   });
   // Left out: the run id, its times and anything a provider said.
@@ -1367,6 +1371,7 @@ test('historyRunLogLine: one line of counts, codes and file names whose JSON par
   for (const [i, key] of [...FETCH_ORDER.fsc, ...FETCH_ORDER.massive].entries()) {
     huge.prices[key] = { code: 'ok', providerCode: null, newBars: 0, lastDate: `2026-11-${String(i + 1).padStart(2, '0')}`, ms: 0 };
   }
+  huge.removed.left = Array.from({ length: 400 }, (_, i) => `ledger/2026-12.${i}.json`);
   huge.writes.done = Array.from({ length: 400 }, (_, i) => `shadow/${2000 + i}.json`);
   huge.writes.deferred = Array.from({ length: 400 }, (_, i) => `daily/${2000 + i}.json`);
   huge.writes.failed = Array.from({ length: 400 }, (_, i) => ({ file: `weekly/${2000 + i}.json`, code: 'write_failed' }));
@@ -1379,7 +1384,7 @@ test('historyRunLogLine: one line of counts, codes and file names whose JSON par
   assert.equal(cutFields.truncated, true);
   assert.deepEqual([cutFields.mode, cutFields.status], ['full', summary.status]);
   assert.ok(cutFields.errors.length > 0 && cutFields.errors.length < 400, String(cutFields.errors.length));
-  assert.ok(Object.keys(cutFields.prices.failed).length < 400 && cutFields.writes.failed.length < 400);
+  assert.ok(Object.keys(cutFields.prices.failed).length < 400 && cutFields.writes.failed.length < 400 && cutFields.removed.left.length < 400);
   assert.deepEqual(cutFields.prices.lastDate, { KR: '2026-11-05', US: '2026-11-11' });
   assert.ok(Object.keys(cutFields.prices.behind).length < 9, cut);
   assert.ok(cutFields.writes.deferred.length < 400 && cutFields.stats.failed.length < 400 && Object.keys(cutFields.stats.statusCounts).length < 400, cut);
@@ -1410,6 +1415,7 @@ test('historyRunLogLine prints only numbers, booleans, nulls and short safe text
   odd.frozen.cases = { token };
   odd.shadow.kept = 10n;
   odd.writes.allowance = Infinity;
+  odd.removed.cases = token;
   odd.ledger.head = '2026-11\n"},"injected":"\u2028\u0000\\';
   odd.errors = ['write_failed\r\nsecond line', 'ledger_conflict'];
   odd.writes.failed = [{ file: 'stats.json', code: { token } }, null];
@@ -1421,7 +1427,7 @@ test('historyRunLogLine prints only numbers, booleans, nulls and short safe text
   assert.ok(line.length <= HISTORY_RUN_LOG_MAX_CHARS && !line.includes('fixture-blob-token') && !line.includes('"truncated"'), line);
   const fields = JSON.parse(line.slice('history_run '.length)) as Record<string, any>;
   assert.deepEqual([fields.elapsedMs, fields.ledger.entries, fields.ledger.newEntries, fields.ledger.rolledOver, fields.ledger.snapshotsMissing,
-    fields.frozen.cases, fields.shadow.kept, fields.writes.allowance], [null, null, null, null, null, null, null, null]);
+    fields.frozen.cases, fields.shadow.kept, fields.writes.allowance, fields.removed.cases], [null, null, null, null, null, null, null, null, null]);
   assert.equal(fields.ledger.head, '2026-11?????injected?:????');
   assert.equal(fields.injected, undefined);
   assert.deepEqual(fields.errors, ['write_failed??second?line', 'ledger_conflict']);
@@ -1570,4 +1576,354 @@ test('shadow records: the last news check is the analysis asOf, not the time the
     const checked = dayRecord(start + 10_000, start + 60_000);
     assert.deepEqual([checked.baseline, checked.overnight!.reason, checked.overnight!.counts.positive], ['positive', 'one_direction', 1], companyId);
   }
+});
+
+// ---------------------------------------------------------------------------
+// A provider no longer collected: Massive since 2026-12-28 (COLLECTED_PROVIDERS)
+// ---------------------------------------------------------------------------
+
+const FOUR = [company('krx:005930'), company('krx:000660'), company('nasdaq:AAPL'), company('nasdaq:NVDA')];
+const isUs = (key: string) => !key.startsWith('krx:');
+/** As production runs: the providers are not named, so COLLECTED_PROVIDERS decides. */
+const PRODUCTION: Partial<HistoryJobDeps> = { collected: undefined };
+const kstAt = (date: string, time: string) => at(`${date}T${time}:00+09:00`);
+
+/** Other US prices for the same sessions: all bars of a date scaled by a factor of that date. */
+const otherUsPrices: NonNullable<FakeOptions['transform']> = (key, bars) => !isUs(key) ? bars : bars.map(bar => {
+  const by = 1 + (hash(bar.date) % 90) / 1000;
+  return { ...bar, open: bar.open * by, high: bar.high * by, low: bar.low * by, close: bar.close * by, adjClose: bar.close * by };
+});
+
+/** The files with anything of Massive in them: its series, each outcome and the statistics' price source carry the name. */
+const massiveFiles = (store: MemoryHistoryStore) => [...store.files].filter(([, file]) => /massive/i.test(file.text)).map(([name]) => name).sort();
+const differingFiles = (one: MemoryHistoryStore, two: MemoryHistoryStore) => [...new Set([...one.files.keys(), ...two.files.keys()])]
+  .filter(name => one.files.get(name)?.text !== two.files.get(name)?.text).sort();
+const usOutcomes = (store: MemoryHistoryStore, segment: string) =>
+  readFile<LedgerSegmentFile>(store, `ledger/${segment}.json`)!.entries.filter(entry => isUs(entry.companyId) && entry.outcome).length;
+
+/** The 06:40 collection of a KST date, with the same new articles in every world. */
+function collectIn(worlds: readonly World[], date: string, perCompany = 2) {
+  const [first, ...others] = worlds;
+  refreshSnapshots(first!, kstAt(date, '06:40'), perCompany, FOUR.map(item => item.id));
+  for (const other of others) for (const [id, snapshot] of first!.snapshots) other.snapshots.set(id, snapshot);
+}
+
+/** A world that goes on from the files and snapshots of `base`, which stays as it was. */
+function forkOf(base: World, options: Pick<NonNullable<Parameters<typeof world>[0]>, 'prices' | 'storeOptions'> = {}): World {
+  const next = world({ companies: FOUR, ...options });
+  for (const [name, file] of base.store.files) next.store.files.set(name, { ...file });
+  for (const [id, snapshot] of base.snapshots) next.snapshots.set(id, snapshot);
+  next.ids = base.ids;
+  return next;
+}
+
+let livedWithBoth: Promise<[World, World]> | null = null;
+/**
+ * 2026-11-10 to 2026-12-03 with both providers, twice: the same articles and Korean prices, other US prices. Every kind of
+ * file then holds US values. Shared: a test goes on in a fork.
+ */
+function weeksWithBoth(): Promise<[World, World]> {
+  livedWithBoth ??= (async () => {
+    const worlds: [World, World] = [world({ companies: FOUR }), world({ companies: FOUR, prices: { transform: otherUsPrices } })];
+    for (const date of ['2026-11-10', '2026-11-12', '2026-11-16', '2026-11-19', '2026-11-24', '2026-11-27', '2026-12-01', '2026-12-03']) {
+      collectIn(worlds, date);
+      for (const w of worlds) assert.equal((await w.run('full', kstAt(date, '15:20'))).status, 'done', date);
+    }
+    return worlds;
+  })();
+  return livedWithBoth;
+}
+const HOLD_US_VALUES = ['daily/2026.json', 'ledger/2026-11.json', 'ledger/2026-12.json', 'prices.json', 'stats.json', 'weekly/2026.json'];
+
+test('production asks for Korean prices only, whatever Massive would answer, and a US company is computed without any', async () => {
+  const w = world({ companies: FOUR });
+  collectIn([w], '2026-12-29');
+  const calls: NonNullable<FakeOptions['calls']> = [];
+  const summary = await w.run('full', kstAt('2026-12-29', '15:20'), { ...PRODUCTION, priceProviders: fakeProviders(w.clock, { calls }) });
+  assert.deepEqual(calls.map(call => call.key), FETCH_ORDER.fsc);
+  assert.deepEqual([summary.status, summary.errors], ['done', []]);
+  assert.deepEqual(Object.keys(summary.prices!).sort(), [...FETCH_ORDER.fsc].sort());
+  assert.deepEqual(summary.removed, { prices: 0, stats: 0, weekly: 0, daily: 0, cases: 0, left: [] });
+  assert.deepEqual(summary.stats!.statuses,
+    { 'krx:005930': 'ready', 'krx:000660': 'ready', 'nasdaq:AAPL': 'price_unavailable', 'nasdaq:NVDA': 'price_unavailable' });
+  assert.equal(summary.shadow!.recorded, 8, 'US companies keep their shadow records');
+  const apple = readFile<StatsFile>(w.store, 'stats.json')!.companies['nasdaq:AAPL']!;
+  assert.deepEqual([apple.dataAsOf.lastPriceDate, apple.sources.price, apple.horizons.day.directions, apple.horizons.week.directions], [null, null, null, null]);
+  assert.deepEqual(massiveFiles(w.store), []);
+  const line = JSON.parse(historyRunLogLine(summary).slice('history_run '.length)) as Record<string, any>;
+  assert.deepEqual(line.prices, { ok: 5, failed: {}, lastDate: { KR: '2026-12-28', US: null }, behind: {} });
+
+  // A missing Korean key is still an error, not another provider to leave out.
+  const keyless = forkOf(w);
+  const failed = await keyless.run('full', kstAt('2026-12-30', '15:20'),
+    { ...PRODUCTION, priceProviders: fakeProviders(keyless.clock, { fail: () => 'not_configured' }) });
+  assert.deepEqual([failed.status, failed.errors], ['partial', ['price_not_configured']]);
+  assert.deepEqual(Object.keys(failed.prices!).sort(), [...FETCH_ORDER.fsc].sort());
+});
+
+test('the full runs after the switch take every US value out of the stored files and leave all else as it was', async () => {
+  const [one, two] = await weeksWithBoth();
+  const [a, b, control] = [forkOf(one), forkOf(two, { prices: { transform: otherUsPrices } }), forkOf(one)];
+  // Not vacuous: these files say other things under other US prices, and no other file does.
+  assert.deepEqual(massiveFiles(a.store), HOLD_US_VALUES);
+  assert.deepEqual(differingFiles(a.store, b.store), HOLD_US_VALUES);
+  const usRecords = (kind: 'weekly' | 'daily') => readFile<WeeklyOutcomesFile | DailyOutcomesFile>(a.store, `${kind}/2026.json`)!
+    .records.filter(record => isUs(record.companyId)).length;
+  const had = { weekly: usRecords('weekly'), daily: usRecords('daily'), november: usOutcomes(a.store, '2026-11'), december: usOutcomes(a.store, '2026-12') };
+  assert.ok(Object.values(had).every(count => count > 0), JSON.stringify(had));
+
+  // Friday as scheduled. The 08:10 step rewrites the head for its new articles and drops the outcomes in it.
+  collectIn([a, b, control], '2026-12-04');
+  const morning = await a.run('ledger', kstAt('2026-12-04', '08:10'), PRODUCTION);
+  assert.deepEqual(morning.removed, { prices: 0, stats: 0, weekly: 0, daily: 0, cases: had.december, left: null });
+  await b.run('ledger', kstAt('2026-12-04', '08:10'), PRODUCTION);
+  await control.run('ledger', kstAt('2026-12-04', '08:10'));
+  // 15:20: six writes are left, one for each file of the run's own; the older ledger segment has to wait.
+  const first = await a.run('full', kstAt('2026-12-04', '15:20'), PRODUCTION);
+  await b.run('full', kstAt('2026-12-04', '15:20'), PRODUCTION);
+  await control.run('full', kstAt('2026-12-04', '15:20'));
+  assert.deepEqual([first.status, first.errors], ['done', []]);
+  assert.deepEqual(first.writes.done, ['ledger/2026-12.json', 'shadow/2026.json', 'prices.json', 'daily/2026.json', 'weekly/2026.json', 'stats.json']);
+  assert.deepEqual(first.writes.deferred, []);
+  assert.deepEqual(first.removed, { prices: 6, stats: 2, weekly: had.weekly, daily: had.daily, cases: 0, left: ['ledger/2026-11.json'] });
+  assert.deepEqual(massiveFiles(a.store), ['ledger/2026-11.json']);
+  collectIn([a, b, control], '2026-12-05');
+  for (const w of [a, b]) await w.run('ledger', kstAt('2026-12-04', '21:10'), PRODUCTION);
+  await control.run('ledger', kstAt('2026-12-04', '21:10'));
+  assert.equal(writesBetween(a.store, kstAt('2026-12-04', '00:00'), kstAt('2026-12-05', '00:00')).length, DAILY_WRITE_CAP);
+
+  // Saturday has no new outcomes, so a write is left for the segment, after the run's own files.
+  const second = await a.run('full', kstAt('2026-12-05', '15:20'), PRODUCTION);
+  await b.run('full', kstAt('2026-12-05', '15:20'), PRODUCTION);
+  await control.run('full', kstAt('2026-12-05', '15:20'));
+  assert.deepEqual([second.status, second.errors], ['done', []]);
+  assert.deepEqual(second.writes.done, ['ledger/2026-12.json', 'shadow/2026.json', 'prices.json', 'stats.json', 'ledger/2026-11.json']);
+  assert.deepEqual(second.removed, { prices: 0, stats: 0, weekly: 0, daily: 0, cases: had.november, left: [] });
+  assert.equal((await a.store.findLedgerHead('2026-12'))!.value.state.journal.writes, second.writes.done.length, 'the segment is counted');
+
+  // Nothing is left, and nothing is told apart any more by the US prices the two worlds had.
+  assert.deepEqual(massiveFiles(a.store), []);
+  assert.deepEqual(differingFiles(a.store, b.store), []);
+
+  // Compared with a world that went on with both: every Korean value, every article with its labels, every earlier shadow record.
+  const kept = async (store: MemoryHistoryStore) => {
+    const own = <T extends { companyId: string }>(records: readonly T[]) => records.filter(record => !isUs(record.companyId));
+    const stats = readFile<StatsFile>(store, 'stats.json')!;
+    return json({
+      prices: Object.entries(readFile<PricesFile>(store, 'prices.json')!.series).filter(([key]) => !isUs(key)),
+      weekly: own(readFile<WeeklyOutcomesFile>(store, 'weekly/2026.json')!.records),
+      daily: own(readFile<DailyOutcomesFile>(store, 'daily/2026.json')!.records),
+      stats: Object.entries(stats.companies).filter(([id]) => !isUs(id)),
+      shadow: readFile<ShadowFile>(store, 'shadow/2026.json')!.records.filter(record => !isUs(record.companyId) || record.recordDate < '2026-12-04'),
+      ledger: (await foldStore(store, '2026-12')).map(entry => isUs(entry.companyId) ? { ...entry, outcome: undefined } : entry),
+      observations: (await store.findLedgerHead('2026-12'))!.value.state.observations,
+    });
+  };
+  assert.deepEqual(await kept(a.store), await kept(control.store));
+  const segmentBefore = readFile<LedgerSegmentFile>(one.store, 'ledger/2026-11.json')!;
+  const segmentAfter = readFile<LedgerSegmentFile>(a.store, 'ledger/2026-11.json')!;
+  assert.deepEqual(segmentAfter.state, { ...segmentBefore.state, writeToken: second.runId }, 'the segment keeps its state but for the token');
+
+  // From then on a run finds nothing to remove and writes no file for it, not even when a cache still gives it the segment
+  // as it was: the fresh read tells, and nothing is counted again.
+  for (const [date, cached] of [['2026-12-08', false], ['2026-12-09', true]] as const) {
+    collectIn([a], date);
+    const store: HistoryStore = { ...a.store, readLedgerSegment: async (id, options) => {
+      const segment = await a.store.readLedgerSegment(id, options);
+      return cached && !options?.fresh && id === '2026-11' ? { value: json(segmentBefore), etag: '"cached"' } : segment;
+    } };
+    const later = await a.run('full', kstAt(date, '15:20'), { ...PRODUCTION, store });
+    assert.deepEqual([later.status, later.errors], ['done', []], date);
+    assert.deepEqual(later.removed, { prices: 0, stats: 0, weekly: 0, daily: 0, cases: 0, left: [] }, date);
+    assert.ok(!later.writes.done.includes('ledger/2026-11.json'), date);
+    assert.deepEqual(massiveFiles(a.store), [], date);
+  }
+});
+
+test('a day without any Korean price loses the US values all the same: prices, daily and weekly are written for that alone', async () => {
+  const [one] = await weeksWithBoth();
+  const korean = (store: MemoryHistoryStore) => ({
+    prices: Object.entries(readFile<PricesFile>(store, 'prices.json')!.series).filter(([key]) => !isUs(key)).map(([key, series]) => [key, series.bars]),
+    weekly: readFile<WeeklyOutcomesFile>(store, 'weekly/2026.json')!.records.filter(record => !isUs(record.companyId)),
+    daily: readFile<DailyOutcomesFile>(store, 'daily/2026.json')!.records.filter(record => !isUs(record.companyId)),
+  });
+  // The key is gone, or the providers cannot even be made and nothing is asked.
+  for (const [error, pricesOf] of [
+    ['price_not_configured', (c: Clock) => fakeProviders(c, { fail: () => 'not_configured' })],
+    ['price_fetch_failed', () => () => { throw new Error('no providers'); }],
+  ] as const) {
+    const w = forkOf(one);
+    collectIn([w], '2026-12-04');
+    const summary = await w.run('full', kstAt('2026-12-04', '15:20'), { ...PRODUCTION, priceProviders: pricesOf(w.clock) });
+    assert.deepEqual([summary.status, summary.errors], ['partial', [error]]);
+    assert.deepEqual([summary.frozen!.weekly, summary.frozen!.daily], [0, 0], 'the run has no outcome of its own to write');
+    assert.deepEqual(summary.removed.left, [], error);
+    assert.deepEqual(massiveFiles(w.store), [], error);
+    assert.deepEqual(korean(w.store), korean(one.store), error);
+  }
+});
+
+test('a switch after the new year clears the old year\u2019s files over a few days, the head of December among them', async () => {
+  const [one] = await weeksWithBoth();
+  const w = forkOf(one);
+  // Files read past the cache, by name.
+  const fresh: string[] = [];
+  const note = <A, R>(name: (id: A) => string, read: (id: A, options?: { fresh?: boolean }) => R) => (id: A, options?: { fresh?: boolean }): R => {
+    if (options?.fresh) fresh.push(name(id));
+    return read(id, options);
+  };
+  const store: HistoryStore = {
+    ...w.store,
+    readLedgerSegment: note(id => `ledger/${id}.json`, w.store.readLedgerSegment),
+    readWeekly: note(y => `weekly/${y}.json`, w.store.readWeekly),
+    readDaily: note(y => `daily/${y}.json`, w.store.readDaily),
+  };
+  const korean = <T extends { companyId: string }>(file: string) => readFile<{ records: T[] }>(w.store, file)!.records.filter(record => !isUs(record.companyId));
+  const before = { weekly: korean('weekly/2026.json'), daily: korean('daily/2026.json') };
+  const left: string[][] = [];
+  const dates = ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07'];
+  for (const date of dates) {
+    collectIn([w], date);
+    // The first full run of the year starts January's segment, so December's waits for the next, which reads it as an older one.
+    const summary = await w.run('full', kstAt(date, '15:20'), { ...PRODUCTION, store });
+    assert.deepEqual([summary.status, summary.errors], ['done', []], date);
+    assert.equal((await w.store.findLedgerHead('2027-01'))!.value.state.journal.writes, summary.writes.done.length, `${date}: every write is counted`);
+    assert.ok(writesBetween(w.store, kstAt(date, '00:00')).length <= DAILY_WRITE_CAP - FULL_RESERVE_FOR_LEDGER, date);
+    left.push(summary.removed.left!);
+    assert.deepEqual(massiveFiles(w.store), summary.removed.left, date);
+  }
+  assert.deepEqual(left[0], ['ledger/2026-11.json', 'ledger/2026-12.json', 'weekly/2026.json'], 'one write was left for daily/2026.json');
+  assert.deepEqual(left.at(-1), []);
+  assert.deepEqual({ weekly: korean('weekly/2026.json'), daily: korean('daily/2026.json') }, before);
+  // Each was rewritten once, from a fresh read: a cached copy may be older than the file, and its etag of no use.
+  assert.deepEqual(fresh.filter(name => name.includes('2026')).sort(), ['daily/2026.json', 'ledger/2026-11.json', 'ledger/2026-12.json', 'weekly/2026.json']);
+  assert.deepEqual((await w.store.findLedgerHead('2027-01'))!.value.state.directory, ['2026-11', '2026-12', '2027-01']);
+});
+
+test('a ledger run brings no removed outcome back, even when it relabels an article out of an older segment', async () => {
+  const [one] = await weeksWithBoth();
+  const w = forkOf(one);
+  const december = new Set(readFile<LedgerSegmentFile>(w.store, 'ledger/2026-12.json')!.entries.map(ledgerKey));
+  const november = readFile<LedgerSegmentFile>(w.store, 'ledger/2026-11.json')!.entries;
+  const segmentText = w.store.files.get('ledger/2026-11.json')!.text;
+  const relabelled = ['krx:005930', 'nasdaq:AAPL'].map(id => november.find(entry => entry.companyId === id && entry.outcome && !december.has(ledgerKey(entry)))!);
+  for (const entry of relabelled) {
+    const sentiment = entry.labels.at(-1)!.sentiment === 'negative' ? 'positive' : 'negative';
+    w.snapshots.set(entry.companyId, snapshotOf(entry.companyId, kstAt('2026-12-04', '06:40'), [article(entry.companyId, Date.parse(entry.publishedAt), sentiment,
+      { id: entry.id, title: entry.title, source: entry.source, url: entry.url })]));
+  }
+  const held = usOutcomes(w.store, '2026-12');
+  const summary = await w.run('ledger', kstAt('2026-12-04', '08:10'), PRODUCTION);
+  assert.equal(summary.ledger.changedEntries, 2);
+  assert.deepEqual([summary.removed.cases, summary.removed.left], [held, null]);
+  const head = readFile<LedgerSegmentFile>(w.store, 'ledger/2026-12.json')!.entries;
+  const [korean, american] = relabelled.map(entry => head.find(item => ledgerKey(item) === ledgerKey(entry))!);
+  assert.deepEqual([korean!.labels.length, american!.labels.length], relabelled.map(entry => entry.labels.length + 1));
+  assert.deepEqual(korean!.outcome, relabelled[0]!.outcome);
+  assert.equal(american!.outcome, undefined);
+  // A ledger run rewrites nothing but the head.
+  assert.equal(w.store.files.get('ledger/2026-11.json')!.text, segmentText);
+  assert.deepEqual(massiveFiles(w.store), HOLD_US_VALUES.filter(name => name !== 'ledger/2026-12.json'));
+});
+
+test('a file that cannot be cleaned stays named in removed.left, and the next full run takes it up again', async () => {
+  const [one] = await weeksWithBoth();
+  // No 08:10 step on that day, so a seventh write is left for November's segment.
+  for (const how of ['write_failed', 'conflict'] as const) {
+    let blocked = true;
+    const w: World = forkOf(one, { storeOptions: { failWrite: file => {
+      if (!blocked || file !== 'ledger/2026-11.json') return null;
+      if (how === 'write_failed') return how;
+      // Another run wrote the segment after this one had read it again.
+      w.store.files.get(file)!.etag = '"other-run"';
+      return null;
+    } } });
+    collectIn([w], '2026-12-04');
+    const text = w.store.files.get('ledger/2026-11.json')!.text;
+    const held = usOutcomes(w.store, '2026-12');
+    const first = await w.run('full', kstAt('2026-12-04', '15:20'), PRODUCTION);
+    assert.deepEqual([first.status, first.errors], ['partial', ['write_failed']], how);
+    assert.deepEqual(first.writes.failed, [{ file: 'ledger/2026-11.json', code: how }]);
+    assert.ok(first.writes.done.includes('stats.json') && !first.writes.done.includes('ledger/2026-11.json'));
+    assert.deepEqual([first.removed.cases, first.removed.left], [held, ['ledger/2026-11.json']], 'only what was written counts');
+    assert.equal(w.store.files.get('ledger/2026-11.json')!.text, text);
+    assert.equal((await w.run('full', kstAt('2026-12-04', '15:50'), PRODUCTION)).status, 'already_done', 'no second try on the same day');
+    blocked = false;
+    const second = await w.run('full', kstAt('2026-12-05', '15:20'), PRODUCTION);
+    assert.deepEqual([second.status, second.removed.left], ['done', []], how);
+    assert.deepEqual(massiveFiles(w.store), []);
+  }
+
+  // The same for the run's own files; stats.json could not even be read, so what it holds is not known.
+  let down = true;
+  const own = ['prices.json', 'stats.json'];
+  const half = forkOf(one, { storeOptions: {
+    failWrite: file => down && own.includes(file) ? 'write_failed' : null, failRead: file => down && file === 'stats.json' ? 'timeout' : null,
+  } });
+  collectIn([half], '2026-12-04');
+  const partly = await half.run('full', kstAt('2026-12-04', '15:20'), PRODUCTION);
+  assert.deepEqual(partly.errors, ['stats_unreadable', 'write_failed']);
+  assert.deepEqual([partly.removed.prices, partly.removed.stats, partly.removed.left], [0, 0, own]);
+  down = false;
+  const whole = await half.run('full', kstAt('2026-12-05', '15:20'), PRODUCTION);
+  assert.deepEqual([whole.status, whole.removed.prices, whole.removed.stats, whole.removed.left], ['done', 6, 2, []]);
+  assert.deepEqual(massiveFiles(half.store), []);
+
+  // A file that could not be read may hold some: it is named too.
+  let unreadable = true;
+  const w = forkOf(one, { storeOptions: { failRead: file => unreadable && (file === 'prices.json' || file === 'weekly/2026.json') ? 'timeout' : null } });
+  collectIn([w], '2026-12-04');
+  const first = await w.run('full', kstAt('2026-12-04', '15:20'), PRODUCTION);
+  assert.deepEqual(first.errors, ['outcomes_unreadable', 'prices_unreadable']);
+  assert.deepEqual(first.removed.left, ['prices.json', 'weekly/2026.json']);
+  unreadable = false;
+  assert.deepEqual((await w.run('full', kstAt('2026-12-05', '15:20'), PRODUCTION)).removed.left, []);
+  assert.deepEqual(massiveFiles(w.store), []);
+});
+
+test('a run out of computing time does not carry US statistics over, and a sealed head loses its US outcomes', async () => {
+  const [one] = await weeksWithBoth();
+  const w = forkOf(one);
+  const outOfTime = async (date: string): Promise<HistoryJobSummary> => {
+    const providers = fakeProviders(w.clock);
+    const summary = await w.run('full', kstAt(date, '15:20'), { ...PRODUCTION, priceProviders: () => {
+      const made = providers();
+      const fsc = made.fsc;
+      let count = 0;
+      made.fsc = { ...fsc, fetch: async (request, deadline) => {
+        const result = await fsc.fetch(request, deadline);
+        // Computation starts just before the 220 s checkpoint, and every clock read then takes 0.6 s.
+        if (++count === FETCH_ORDER.fsc.length) { w.clock.set(kstAt(date, '15:20') + 218_000); w.clock.tick = 600; }
+        return result;
+      } };
+      return made;
+    } });
+    w.clock.tick = 0;
+    assert.deepEqual(summary.errors, ['compute_budget'], date);
+    return summary;
+  };
+  collectIn([w], '2026-12-04');
+  const summary = await outOfTime('2026-12-04');
+  assert.deepEqual([summary.stats!.computed, summary.stats!.carriedOver], [['krx:005930'], ['krx:000660']]);
+  assert.deepEqual(Object.keys(readFile<StatsFile>(w.store, 'stats.json')!.companies).sort(), ['krx:000660', 'krx:005930']);
+  // Past 190 s no further file is taken up, even with writes left: one begun then, with every store call at its limit
+  // (head, get, put, and head and get again after a conflict), still ends before Vercel stops the function at 300 s.
+  assert.ok(FULL_BUDGET_MS.cleanupStart + 5 * STORE_TIMEOUT_MS < 300_000);
+  assert.deepEqual([summary.removed.stats, summary.removed.left], [2, ['ledger/2026-11.json']]);
+  // The next run computes the US companies without prices. Such statistics hold no US value, so the day after they are
+  // carried like any other, and are not taken for something left to remove.
+  const next = await w.run('full', kstAt('2026-12-05', '15:20'), PRODUCTION);
+  assert.deepEqual([next.stats!.statuses['nasdaq:AAPL'], next.removed.left], ['price_unavailable', []]);
+  const again = await outOfTime('2026-12-06');
+  assert.deepEqual([again.stats!.computed, again.stats!.carriedOver], [['krx:005930'], ['krx:000660', 'nasdaq:AAPL', 'nasdaq:NVDA']]);
+  assert.deepEqual([again.removed.stats, again.removed.left], [0, []]);
+
+  // The head is full: the old one is sealed without its US outcomes, and the new shard starts without any.
+  const full = forkOf(one);
+  collectIn([full], '2026-12-04');
+  const held = usOutcomes(full.store, '2026-12');
+  const rolled = await full.run('full', kstAt('2026-12-04', '15:20'), { ...PRODUCTION, limits: { rolloverBytes: 1_000 } });
+  assert.deepEqual(rolled.writes.done.slice(0, 2), ['ledger/2026-12.json', 'ledger/2026-12.1.json']);
+  assert.deepEqual([rolled.status, rolled.removed.cases, rolled.removed.left], ['done', held, ['ledger/2026-11.json']]);
+  assert.deepEqual(massiveFiles(full.store), ['ledger/2026-11.json']);
 });

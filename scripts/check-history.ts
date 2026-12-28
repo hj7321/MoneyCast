@@ -20,7 +20,8 @@ process.on('unhandledRejection', error => { fail(`unhandled_rejection:${errorNam
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   if ('error' in options) {
-    fail(`${options.error} (사용법: npm run history:check -- [--live] [--only fsc,massive,marketaux])`);
+    const reason = options.error === 'provider_not_collected' ? 'Massive는 무료 계정으로 이 용도에 쓸 수 없어 더 부르지 않습니다(2026-12-28 결정). ' : '';
+    fail(`${options.error} (${reason}사용법: npm run history:check -- [--live] [--only fsc,marketaux])`);
     return;
   }
   const result = await runHistoryCheck({

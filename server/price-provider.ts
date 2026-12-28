@@ -15,7 +15,8 @@
 //   was not known before); a missing bar is known to be missing only once a
 //   successful fetch happened after its publication time (until then it is pending);
 // - every function is pure and takes its clock as an argument; the adapters
-//   (price-fsc.ts, price-massive.ts) import this module type-only.
+//   (price-fsc.ts, price-massive.ts) import this module type-only;
+// - only the providers in COLLECTED_PROVIDERS are asked and kept (Massive is not, since 2026-12-28).
 
 import {
   addDays, CALENDAR_UNVERIFIED, localDate, sessionsAfter, sessionsBefore, zonedTimeToUtc, type Exchange, type Session,
@@ -168,6 +169,25 @@ export const FETCH_ORDER: Readonly<Record<PriceProviderId, readonly string[]>> =
   fsc: Object.freeze(['krx:069500', 'krx:005930', 'krx:000660', 'krx:035420', 'krx:005380']),
   massive: Object.freeze(['arca:SPY', 'nasdaq:AAPL', 'nasdaq:NVDA', 'nasdaq:MSFT', 'nasdaq:TSLA', 'nasdaq:QQQ']),
 });
+
+/**
+ * The providers the daily job asks and whose prices it keeps. Massive left the list on 2026-12-28: it answered that its
+ * free plan covers neither a site that shows figures computed from its prices nor storing and testing them to build one.
+ * A provider not listed is never asked, whatever keys are set, and the job removes what earlier versions stored from it
+ * (history-job.ts). Its identities stay in the table: the forecast cards and the shadow records take a US company's
+ * exchange from them. A licensed source later gets a provider id and a priceBasis of its own, so that its outcomes are
+ * never taken for the removed ones.
+ */
+export const COLLECTED_PROVIDERS: readonly PriceProviderId[] = Object.freeze<PriceProviderId[]>(['fsc']);
+
+/**
+ * Tells an outcome computed from the prices of a provider that is not in `collected` by its priceBasisVersion, which is
+ * its identity's priceBasis, a '/' and the version of the outcome rules.
+ */
+export function retiredOutcomes(collected: readonly PriceProviderId[]): (priceBasisVersion: string) => boolean {
+  const bases = new Set(PRICE_IDENTITY.filter(identity => !collected.includes(identity.provider)).map(identity => identity.priceBasis));
+  return version => bases.has(version.split('/')[0]!);
+}
 
 const BY_KEY = new Map(PRICE_IDENTITY.map(identity => [identity.key, identity]));
 

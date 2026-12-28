@@ -9,7 +9,9 @@ import {
   type DailyOutcomesFile, type HistoryStore, type HistoryStoreErrorCode, type LedgerSegmentFile, type ObservationGap,
   type PricesFile, type ReadOptions, type ShadowFile, type StatsFile, type StoredFile, type WeeklyOutcomesFile, type WriteJournal,
 } from './history-store.js';
-import { PRICE_IDENTITY, PRICE_KEY_ENV, companyPriceIdentities, type PriceIdentity, type PriceProviderId } from './price-provider.js';
+import {
+  COLLECTED_PROVIDERS, PRICE_IDENTITY, PRICE_KEY_ENV, companyPriceIdentities, type PriceIdentity, type PriceProviderId,
+} from './price-provider.js';
 
 // Read-only status of the historical-news-insights files (plan step 5, appendix E-2 and E-3),
 // for `npm run history:status`. Invariants:
@@ -189,11 +191,13 @@ export interface SeriesStatus {
 
 export interface PricesStatus extends FileStatus {
   writtenAt: string | null;
-  /** In PRICE_IDENTITY order. */
+  /** Of the collected providers, in PRICE_IDENTITY order. */
   series: SeriesStatus[];
-  /** Known series keys absent from the file. */
+  /** Series keys of the collected providers absent from the file. */
   missing: string[];
   otherSeries: number;
+  /** Instruments whose provider is not collected: having no price is right for them. stored: how many the file still holds. */
+  notCollected: { labels: string[]; stored: number };
 }
 
 export interface ShadowEntryStatus {
@@ -444,12 +448,17 @@ function priceCodeLabel(code: string): string {
   return 'HTTP 오류';
 }
 
-function pricesStatus(read: Read<PricesFile>): PricesStatus {
-  if (read.state !== 'ok') return { file: PRICES_FILE, state: read.state, bytes: null, writtenAt: null, series: [], missing: [], otherSeries: 0 };
+function pricesStatus(read: Read<PricesFile>, collected: readonly PriceProviderId[]): PricesStatus {
+  const dropped = PRICE_IDENTITY.filter(identity => !collected.includes(identity.provider));
+  const labels = dropped.map(seriesLabel);
+  if (read.state !== 'ok') {
+    return { file: PRICES_FILE, state: read.state, bytes: null, writtenAt: null, series: [], missing: [], otherSeries: 0, notCollected: { labels, stored: 0 } };
+  }
   const value = read.file.value;
   const series: SeriesStatus[] = [];
   const missing: string[] = [];
   for (const identity of PRICE_IDENTITY) {
+    if (!collected.includes(identity.provider)) continue;
     const stored = Object.hasOwn(value.series, identity.key) ? value.series[identity.key] : undefined;
     if (!stored) { missing.push(identity.key); continue; }
     series.push({
@@ -462,6 +471,7 @@ function pricesStatus(read: Read<PricesFile>): PricesStatus {
   return {
     file: PRICES_FILE, state: 'ok', bytes: jsonByteLength(value), writtenAt: value.writtenAt, series, missing,
     otherSeries: Object.keys(value.series).filter(key => !KNOWN_SERIES.has(key)).length,
+    notCollected: { labels, stored: dropped.filter(identity => Object.hasOwn(value.series, identity.key)).length },
   };
 }
 
@@ -494,22 +504,24 @@ function outcomesStatus(read: Read<WeeklyOutcomesFile | DailyOutcomesFile>, kind
 /**
  * What the history files hold at nowMs, by fresh reads only (findLedgerHead from the current KST month, every other
  * ledger segment of the head's directory up to MAX_STATUS_SEGMENTS, stats.json, prices.json and the current KST
- * year's shadow, weekly and daily files). A file that is missing or fails is reported, never thrown.
+ * year's shadow, weekly and daily files). A file that is missing or fails is reported, never thrown. Prices are expected
+ * of the `collected` providers only.
  */
-export async function readHistoryStatus(source: ReadOnlyHistoryStore, nowMs: number): Promise<HistoryStatus> {
+export async function readHistoryStatus(source: ReadOnlyHistoryStore, nowMs: number,
+  collected: readonly PriceProviderId[] = COLLECTED_PROVIDERS): Promise<HistoryStatus> {
   if (!Number.isFinite(nowMs)) throw new RangeError('invalid_now');
   const store = readOnlyHistoryStore(source);
   const year = kstYear(nowMs);
   const [ledger, stats, prices, shadow, weekly, daily] = await Promise.all([
     readLedger(store, nowMs),
     attempt(() => store.readStats(FRESH)).then(statsStatus),
-    attempt(() => store.readPrices(FRESH)).then(pricesStatus),
+    attempt(() => store.readPrices(FRESH)).then(read => pricesStatus(read, collected)),
     attempt(() => store.readShadow(year, FRESH)).then(read => shadowStatus(read, year)),
     attempt(() => store.readWeekly(year, FRESH)).then(read => outcomesStatus(read, 'weekly', year)),
     attempt(() => store.readDaily(year, FRESH)).then(read => outcomesStatus(read, 'daily', year)),
   ]);
   const parts = { checkedAt: iso(nowMs), kstDate: kstDate(nowMs), ledger, stats, prices, shadow, weekly, daily };
-  return { ...parts, warnings: deriveWarnings(parts, nowMs) };
+  return { ...parts, warnings: deriveWarnings(parts, nowMs, collected) };
 }
 
 /** True when not one file could be read (every state an error): a token or network problem rather than data. */
@@ -535,7 +547,7 @@ function fullJobWroteToday(s: StatusParts): boolean {
   return journal !== null && journal.kstDate === s.kstDate && journal.fullDone;
 }
 
-function deriveWarnings(s: StatusParts, nowMs: number): StatusWarning[] {
+function deriveWarnings(s: StatusParts, nowMs: number, collected: readonly PriceProviderId[]): StatusWarning[] {
   const out: StatusWarning[] = [];
   const add = (level: StatusWarning['level'], code: StatusWarningCode, text: string, hint: string) => out.push({ code, level, text, hint });
   const files = filesOf(s);
@@ -639,7 +651,7 @@ function deriveWarnings(s: StatusParts, nowMs: number): StatusWarning[] {
     }
     if (prices.state === 'missing') {
       add('warn', 'prices_missing', '가격 파일(prices.json)이 없습니다.',
-        '전체 작업이 돌았는데 가격을 한 번도 받지 못했다는 뜻입니다. Vercel 환경변수 KR_PRICE_API_KEY·US_PRICE_API_KEY를 확인하세요(바꾼 뒤에는 다시 배포).');
+        `전체 작업이 돌았는데 가격을 한 번도 받지 못했다는 뜻입니다. Vercel 환경변수 ${collected.map(id => PRICE_KEY_ENV[id]).join('·')}를 확인하세요(바꾼 뒤에는 다시 배포).`);
     }
     const day = kstDate(computedMs);
     // Shadow records newer than stats.json come from a later run that did not write stats.json; the checks above name that.
@@ -678,8 +690,9 @@ function deriveWarnings(s: StatusParts, nowMs: number): StatusWarning[] {
       if (behind.length) {
         add('warn', 'price_stale',
           `마지막 전체 작업(${formatKst(stats.computedAt)})에서 새 가격이 저장되지 않은 종목: ${behind.map(series => series.label).join(', ')}.`,
-          '받은 가격이 저장된 가격과 맞지 않아 저장을 건너뛰었거나(미국 종목의 분할 보정 차이), 그날 가격 파일을 쓰지 못했을 수 있습니다. '
-          + '며칠 계속되면 이 결과를 알려 주세요.');
+          // Korean prices are never refused: a stored one stays, and only missing days are added.
+          (behind.some(series => series.provider !== 'fsc') ? '받은 가격이 저장된 가격과 맞지 않아 저장을 건너뛰었거나, ' : '')
+          + '그날 가격 파일을 쓰지 못했을 수 있습니다(하루 쓰기 한도나 저장 오류). 며칠 계속되면 이 결과를 알려 주세요.');
       }
     }
   }
@@ -821,11 +834,14 @@ function statsLines(stats: StatsStatus): string[] {
 
 function pricesLines(prices: PricesStatus): string[] {
   if (prices.state !== 'ok') return [`[가격] ${fileLine(prices)}`];
-  const lines = [`[가격] ${fileLine(prices)} · ${PRICE_IDENTITY.length}종목 중 ${prices.series.length}종목 저장`];
+  const lines = [`[가격] ${fileLine(prices)} · ${prices.series.length + prices.missing.length}종목 중 ${prices.series.length}종목 저장`];
   for (const identity of PRICE_IDENTITY) {
     const series = prices.series.find(item => item.key === identity.key);
     const name = `  ${seriesLabel(identity)}(${identity.key})`;
-    if (!series) { lines.push(`${name} · 기록 없음`); continue; }
+    if (!series) {
+      if (prices.missing.includes(identity.key)) lines.push(`${name} · 기록 없음`);
+      continue;
+    }
     const range = series.firstDate && series.lastDate ? ` ${series.firstDate}~${series.lastDate}` : '';
     let line = `${name} · ${PROVIDER_LABELS[series.provider]} · 일봉 ${count(series.bars)}개${range} · 마지막 성공 ${formatKst(series.lastSuccessAt)}`;
     if (series.lastAttempt.code !== 'ok') {
@@ -833,6 +849,12 @@ function pricesLines(prices: PricesStatus): string[] {
     }
     if (series.rebasedAt) line += ` · 분할 보정 ${formatKst(series.rebasedAt)}`;
     lines.push(line);
+  }
+  const { labels, stored } = prices.notCollected;
+  if (labels.length) {
+    lines.push(`- 받지 않기로 한 종목(가격이 없는 것이 정상): ${labels.join(', ')} · `
+      + (stored ? `아직 ${stored}종목 남아 있음(다음 15시대 전체 작업이 지움)`
+        : 'prices.json에 남은 가격 없음(계산 결과까지 다 지웠는지는 15시대 실행 로그의 removed.left로 확인)'));
   }
   if (prices.otherSeries) lines.push(`- 목록 밖 종목 ${prices.otherSeries}개`);
   return lines;

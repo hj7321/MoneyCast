@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { companies } from '@moneycast/core';
 import { sessionOn, type Session } from './market-calendar.js';
 import {
-  barAvailability, companyPriceIdentities, createPriceProviders, FETCH_ORDER, fetchRange, KRX_HISTORY_FROM, lastAvailableDate,
-  LINK_SHARE, LINK_TOLERANCE, linkRatio, mergePriceSeries, PRICE_IDENTITY, PRICE_KEY_ENV, priceIdentity, publicationMs, withBaseFactors,
+  barAvailability, COLLECTED_PROVIDERS, companyPriceIdentities, createPriceProviders, FETCH_ORDER, fetchRange, KRX_HISTORY_FROM, lastAvailableDate,
+  LINK_SHARE, LINK_TOLERANCE, linkRatio, mergePriceSeries, PRICE_IDENTITY, PRICE_KEY_ENV, priceIdentity, publicationMs, retiredOutcomes, withBaseFactors,
   type FetchedBar, type PriceBar, type PriceFetchResult, type PriceSeries,
 } from './price-provider.js';
 
@@ -63,6 +63,16 @@ test('the identity table has 11 unique keys, a benchmark for every stock and QQQ
   }
   assert.equal(FETCH_ORDER.massive.at(-1), 'nasdaq:QQQ');
   assert.deepEqual(PRICE_KEY_ENV, { fsc: 'KR_PRICE_API_KEY', massive: 'US_PRICE_API_KEY' });
+});
+
+test('only the Korean provider is collected, and an outcome of another one is told by its price basis alone', () => {
+  assert.deepEqual(COLLECTED_PROVIDERS, ['fsc']);
+  assert.ok(Object.isFrozen(COLLECTED_PROVIDERS));
+  const retired = retiredOutcomes(COLLECTED_PROVIDERS);
+  for (const identity of PRICE_IDENTITY) assert.equal(retired(`${identity.priceBasis}/rules`), identity.provider === 'massive', identity.key);
+  // A later licensed source has a basis of its own and is not taken for the removed one.
+  for (const version of ['massive-split-v10/rules', 'other-split-v1/rules', 'rules/massive-split-v1', 'massive', '']) assert.equal(retired(version), false, version);
+  assert.ok(PRICE_IDENTITY.every(identity => !retiredOutcomes(['fsc', 'massive'])(`${identity.priceBasis}/rules`)));
 });
 
 // ---------------------------------------------------------------- ranges and knowledge time
