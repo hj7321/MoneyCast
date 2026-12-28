@@ -13,7 +13,7 @@ import {
   createHistoryService, HISTORY_RUN_LOG_MAX_CHARS, type HistoryJobMode, type HistoryJobStatus, type HistoryJobSummary, type HistoryService,
 } from './history-job.js';
 import { createBlobHistoryStore, createMemoryHistoryStore } from './history-store.js';
-import { FETCH_ORDER, createPriceProviders } from './price-provider.js';
+import { COLLECTED_PROVIDERS, FETCH_ORDER, PRICE_KEY_ENV, createPriceProviders, type PriceProviderId } from './price-provider.js';
 import { createRedactor } from './price-wire.js';
 import { ProviderError } from './provider.js';
 import { createNewsService } from './service.js';
@@ -28,7 +28,7 @@ function summaryOf(mode: HistoryJobMode, status: HistoryJobStatus): HistoryJobSu
     status, mode, runId: 'run-1', startedAt: '2026-11-11T06:20:00.000Z', finishedAt: '2026-11-11T06:21:00.000Z', elapsedMs: 60_000, errors: [],
     ledger: { head: null, segmentsRead: 0, entries: 0, newEntries: 0, changedEntries: 0, outcomePatches: 0, rejectedEntries: 0,
       snapshots: { read: [], missing: [], unreadable: [] }, gapsAdded: [], rolledOver: false },
-    prices: null, stats: null, frozen: null, shadow: null,
+    prices: null, stats: null, frozen: null, shadow: null, removed: { prices: 0, stats: 0, weekly: 0, daily: 0, cases: 0, left: null },
     writes: { cap: 8, usedBefore: 0, allowance: 0, done: [], deferred: [], failed: [] },
   };
 }
@@ -259,10 +259,12 @@ test('both READMEs name every scheduled time and no longer say collection runs o
   assert.match(example, /\/api\/cron\/collect runs happen in every mode/);
 });
 
-test('.env.example lists the three history variables with empty values', () => {
+test('.env.example lists HISTORY_INSIGHTS and the price key of each collected provider with empty values, and no other price key', () => {
   const lines = readFileSync(new URL('../.env.example', import.meta.url), 'utf8').split(/\r?\n/);
-  for (const name of ['HISTORY_INSIGHTS', 'KR_PRICE_API_KEY', 'US_PRICE_API_KEY']) {
-    assert.deepEqual(lines.filter(line => line.startsWith(`${name}=`)), [`${name}=`], name);
+  const listed = (name: string) => lines.filter(line => line.startsWith(`${name}=`));
+  assert.deepEqual(listed('HISTORY_INSIGHTS'), ['HISTORY_INSIGHTS=']);
+  for (const [provider, name] of Object.entries(PRICE_KEY_ENV) as Array<[PriceProviderId, string]>) {
+    assert.deepEqual(listed(name), COLLECTED_PROVIDERS.includes(provider) ? [`${name}=`] : [], name);
   }
 });
 
@@ -346,6 +348,25 @@ function failingBlobApi(quoted: string, mode: 'down' | 'refuses_writes') {
   };
 }
 
+test('with both price keys set, the service asks the Korean API only', async () => {
+  const env = { KR_PRICE_API_KEY: FSC_KEY, US_PRICE_API_KEY: US_KEY };
+  let clockMs = Date.parse('2026-12-29T06:20:00Z');
+  const now = () => clockMs;
+  const hosts: string[] = [];
+  const fetcher = (async (input: Parameters<typeof fetch>[0]) => {
+    hosts.push(new URL(String(input)).host);
+    return new Response('{}', { status: 503 });
+  }) as typeof fetch;
+  const history = createHistoryService(env, {
+    store: createMemoryHistoryStore({ now }), snapshots: { read: async () => null }, now,
+    priceProviders: () => createPriceProviders(env, { fetcher, now, sleep: async ms => { clockMs += ms; } }),
+  });
+  const summary = await history.run('full');
+  assert.deepEqual([...new Set(hosts)], ['apis.data.go.kr']);
+  assert.deepEqual(Object.keys(summary.prices!).sort(), [...FETCH_ORDER.fsc].sort());
+  assert.deepEqual(summary.removed, { prices: 0, stats: 0, weekly: 0, daily: 0, cases: 0, left: [] });
+});
+
 test('history_run lines carry no secret, even when price error bodies, Blob errors and a snapshot error quote every one', async t => {
   const logs = captureLogs(t);
   // The test's own requests go to the loopback server; any other fetch would be the network.
@@ -370,15 +391,15 @@ test('history_run lines carry no secret, even when price error bodies, Blob erro
   const priceProviders = () => createPriceProviders(env, {
     fetcher: quotingPriceApi({ cron: SECRET, fsc, us, blob }, hosts), now, sleep: async ms => { clockMs += ms; },
   });
+  // Both adapters, although the job asks only COLLECTED_PROVIDERS by default: neither may let a secret out.
+  const common = { priceProviders, now, collected: ['fsc', 'massive'] as const };
   const services = [
     // The real adapters on the quoting APIs; every snapshot read throws the secrets.
-    createHistoryService(env, { store: createMemoryHistoryStore(), snapshots: { read: async () => { throw new Error(quoted); } }, priceProviders, now }),
+    createHistoryService(env, { store: createMemoryHistoryStore(), snapshots: { read: async () => { throw new Error(quoted); } }, ...common }),
     // A Blob store whose every call fails quoting them.
-    createHistoryService(env, { store: createBlobHistoryStore(env, failingBlobApi(quoted, 'down')), snapshots: { read: async () => null }, priceProviders, now }),
+    createHistoryService(env, { store: createBlobHistoryStore(env, failingBlobApi(quoted, 'down')), snapshots: { read: async () => null }, ...common }),
     // A Blob store with no files whose every put fails quoting them.
-    createHistoryService(env, {
-      store: createBlobHistoryStore(env, failingBlobApi(quoted, 'refuses_writes')), snapshots: { read: async () => null }, priceProviders, now,
-    }),
+    createHistoryService(env, { store: createBlobHistoryStore(env, failingBlobApi(quoted, 'refuses_writes')), snapshots: { read: async () => null }, ...common }),
   ];
   const bodies: string[] = [];
   for (const history of services) {

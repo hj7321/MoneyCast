@@ -2,13 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { companies } from '@moneycast/core';
 import {
-  buildPlan, CAPS, compareOpenClose, createBudget, createRedactor, crossCheckCalendar, deriveDates, etTime, extractArticles, extractXmlError,
-  fscDate, fscItems, fscQuery, isKospi200Name, marketauxNewsParams, massiveBars, parseArgs, parseFscBody, parseNum, pickSplit, runHistoryCheck,
-  secretForms, summarizeDividends, summarizeFscSeries, summarizeSplits, summarizeMarketaux, summarizeMassiveAggs, verifyKrEntity,
-  type HistoryCheckDeps, type MarketauxQueryResult,
+  buildPlan as planCalls, CAPS, compareOpenClose, createBudget, createRedactor, crossCheckCalendar, DEFAULT_PROVIDERS, deriveDates, etTime,
+  extractArticles, extractXmlError, fscDate, fscItems, fscQuery, isKospi200Name, marketauxNewsParams, massiveBars, parseArgs, parseFscBody,
+  parseNum, pickSplit, PROVIDERS, runHistoryCheck as runCheck, secretForms, summarizeDividends, summarizeFscSeries, summarizeSplits, summarizeMarketaux, summarizeMassiveAggs, verifyKrEntity,
+  type CheckDates, type HistoryCheckDeps, type HistoryCheckOptions, type MarketauxQueryResult,
 } from './history-check.js';
 import { createMarketauxProvider } from './marketaux.js';
 import { zonedTimeToUtc } from './market-calendar.js';
+
+// Most tests here cover the checks of all three providers. The default leaves Massive out; its own test is below.
+const runHistoryCheck = (deps: HistoryCheckDeps, options: HistoryCheckOptions = {}) => runCheck(deps, { only: PROVIDERS, ...options });
+const buildPlan = (dates: CheckDates) => planCalls(dates, PROVIDERS);
 
 // 2026-11-11 03:00 KST = 2026-11-10 13:00 EST.
 const NOW = Date.parse('2026-11-10T18:00:00Z');
@@ -153,6 +157,24 @@ test('dry run makes zero fetches, writes nothing and lists exactly the planned c
   }
   const only = await runHistoryCheck(harness(() => { throw new Error('x'); }).deps, { only: ['massive'] });
   assert.deepEqual(only.plan.map(call => call.provider), Array(12).fill('massive'));
+});
+
+test('by default Massive is neither planned nor called, even with its key set, and --only refuses it by name', async () => {
+  assert.deepEqual(DEFAULT_PROVIDERS, ['fsc', 'marketaux']);
+  const dry = harness(() => { throw new Error('must not fetch'); });
+  const plan = (await runCheck(dry.deps)).plan;
+  assert.deepEqual([...new Set(plan.map(call => call.provider))], ['fsc', 'marketaux']);
+  assert.deepEqual(planCalls(deriveDates(NOW)).map(call => call.id), plan.map(call => call.id));
+  assert.ok(dry.lines.includes('키 설정 여부: KR_PRICE_API_KEY=true · MARKETAUX_API_TOKEN=true'), dry.lines.join('\n'));
+  assert.ok(dry.lines.includes('실제 점검은 --live 로 실행합니다. 일부 제공자만: --only fsc,marketaux'));
+  assert.ok(!dry.lines.some(line => /massive/i.test(line)), 'Massive is not mentioned');
+  const live = harness(fakeProviders());
+  const result = await runCheck(live.deps, { live: true });
+  assert.ok(live.requests.length > 0);
+  assert.deepEqual([...new Set(live.requests.map(request => request.url.host))].sort(), [HOSTS.fsc, HOSTS.marketaux].sort());
+  assert.equal(result.summary!.massive, null);
+  assert.deepEqual(parseArgs(['--only', 'fsc,massive']), { error: 'provider_not_collected' });
+  assert.deepEqual(parseArgs(['--live', '--only=massive']), { error: 'provider_not_collected' });
 });
 
 test('planned calls carry the specified paths, windows and conditions', () => {
@@ -636,7 +658,7 @@ test('live run summary and article file hold aggregates only', async () => {
 
 test('parseArgs accepts --live and --only and rejects anything else', () => {
   assert.deepEqual(parseArgs([]), { live: false });
-  assert.deepEqual(parseArgs(['--live', '--only', 'fsc,massive']), { live: true, only: ['fsc', 'massive'] });
+  assert.deepEqual(parseArgs(['--live', '--only', 'fsc,marketaux']), { live: true, only: ['fsc', 'marketaux'] });
   assert.deepEqual(parseArgs(['--only=marketaux']), { live: false, only: ['marketaux'] });
   assert.deepEqual(parseArgs(['--only', 'gemini']), { error: 'unknown_provider' });
   assert.deepEqual(parseArgs(['--only']), { error: 'unknown_argument' });

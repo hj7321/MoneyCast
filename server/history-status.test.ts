@@ -11,13 +11,13 @@ import {
 } from './history-store.js';
 import {
   BLOB_API_URL_ENV, MISSING_TOKEN_LINE, NEAR_CAP_BYTES, SHADOW_RECORDS_PER_DAY, STATUS_TOKEN_ENV, TOKEN_FORMAT_LINE, blobApiUrlOverride,
-  blobTokenProblem, createReadOnlyBlobHistoryStore, everyReadFailed, formatHistoryStatus, readHistoryStatus, readOnlyBlobFunctions,
+  blobTokenProblem, createReadOnlyBlobHistoryStore, everyReadFailed, formatHistoryStatus, readHistoryStatus as readStatus, readOnlyBlobFunctions,
   readOnlyHistoryStore, safePriceCode,
-  type HistoryStatus, type StatusWarningCode,
+  type HistoryStatus, type ReadOnlyHistoryStore, type StatusWarningCode,
 } from './history-status.js';
 import { CALENDAR_UNVERIFIED, sessionOn, sessionsBetween } from './market-calendar.js';
 import {
-  PRICE_IDENTITY, publicationMs,
+  COLLECTED_PROVIDERS, FETCH_ORDER, PRICE_IDENTITY, publicationMs,
   type FetchedBar, type PriceFetchRequest, type PriceFetchResult, type PriceIdentity, type PriceProvider, type PriceProviderId,
 } from './price-provider.js';
 import { createRedactor } from './price-wire.js';
@@ -29,6 +29,9 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const at = (text: string) => Date.parse(text);
 /** Shaped like a Blob read-write token and like a stored price code (lowercase, digits, underscores, ≤ 40). */
 const TOKEN = 'vercel_blob_rw_fake7_secret01234567';
+/** Most tests here run with both price providers collected, as until 2026-12-28; the default has a test of its own. */
+const BOTH: readonly PriceProviderId[] = ['fsc', 'massive'];
+const readHistoryStatus = (source: ReadOnlyHistoryStore, nowMs: number) => readStatus(source, nowMs, BOTH);
 const READ_METHODS = ['findLedgerHead', 'readDaily', 'readLedgerSegment', 'readPrices', 'readShadow', 'readStats', 'readWeekly'];
 
 // ---------------------------------------------------------------------------
@@ -129,7 +132,8 @@ function snapshotOf(companyId: string, updatedMs: number, pool: NewsArticle[]): 
 interface World {
   store: MemoryHistoryStore;
   snapshots: Map<string, CompanySnapshot>;
-  run(mode: HistoryJobMode, startMs: number, fail?: (key: string) => PriceFetchResult['code'] | null, scale?: Scale): Promise<HistoryJobSummary>;
+  run(mode: HistoryJobMode, startMs: number, fail?: (key: string) => PriceFetchResult['code'] | null, scale?: Scale,
+    collected?: readonly PriceProviderId[]): Promise<HistoryJobSummary>;
 }
 
 function world(options: MemoryStoreOptions = {}): World {
@@ -139,11 +143,11 @@ function world(options: MemoryStoreOptions = {}): World {
   const snapshots = new Map<string, CompanySnapshot>();
   return {
     store, snapshots,
-    async run(mode, startMs, fail = () => null, scale = () => 1) {
+    async run(mode, startMs, fail = () => null, scale = () => 1, collected = BOTH) {
       nowMs = startMs;
       const summary = await runHistoryJob({
         store, snapshots: { read: async id => snapshots.get(id) ?? null }, priceProviders: fakeProviders(() => nowMs, fail, scale),
-        companies, now: () => nowMs, randomId: () => `run-${++ids}`, redactKeys: [],
+        companies, now: () => nowMs, randomId: () => `run-${++ids}`, redactKeys: [], collected,
       }, mode);
       assert.notEqual(summary.status, 'failed', JSON.stringify(summary.errors));
       return summary;
@@ -509,6 +513,48 @@ test('a price series whose last attempt failed is named with its code and the ke
   assert.ok(partialLines.includes('  현대자동차(krx:005380) · 기록 없음'));
 });
 
+test('US prices, no longer collected, are no reason for a warning, and the ones still stored are counted', async () => {
+  const day = await sharedDay();
+  const dropped = ['애플', '엔비디아', '마이크로소프트', '테슬라', 'SPY', 'QQQ'];
+  const line = (rest: string) => `- 받지 않기로 한 종목(가격이 없는 것이 정상): ${dropped.join(', ')} · ${rest}`;
+  // Stored by an earlier version and not removed yet.
+  const before = await readStatus(copyStore(day.store), CHECK_AT);
+  assert.deepEqual(before.prices.series.map(series => series.key).sort(), [...FETCH_ORDER.fsc].sort());
+  assert.deepEqual([before.prices.missing, before.prices.otherSeries, before.prices.notCollected], [[], 0, { labels: dropped, stored: 6 }]);
+  assert.ok(formatHistoryStatus(before).includes(line('아직 6종목 남아 있음(다음 15시대 전체 작업이 지움)')));
+
+  // The next full run removes them: nothing to look at, no line for a US price, and the companies are said to have none.
+  const next = await nextMorning(day);
+  const run = await next.run('full', at('2026-11-03T06:20:00Z'), () => null, () => 1, COLLECTED_PROVIDERS);
+  assert.equal(run.removed.prices, 6);
+  const after = await readStatus(copyStore(next.store), at('2026-11-03T07:30:00Z'));
+  assert.deepEqual(after.warnings.filter(item => item.level === 'warn'), []);
+  assert.deepEqual(after.prices.notCollected, { labels: dropped, stored: 0 });
+  const lines = formatHistoryStatus(after);
+  assert.ok(lines.includes(line('prices.json에 남은 가격 없음(계산 결과까지 다 지웠는지는 15시대 실행 로그의 removed.left로 확인)')), lines.join('\n'));
+  assert.ok(lines.some(item => item.startsWith('[가격] prices.json · ') && item.endsWith(' · 5종목 중 5종목 저장')));
+  assert.ok(lines.some(item => item.startsWith('  애플 가격 없음')) && !lines.some(item => /^ {2}(애플|SPY|QQQ)\(/.test(item)));
+
+  // A Korean series without a price is still named, and only the Korean key is asked for.
+  const lacking = copyStore(next.store);
+  editJson<PricesFile>(lacking, 'prices.json', prices => { delete prices.series['krx:005380']; });
+  const missing = await readStatus(lacking, at('2026-11-03T07:30:00Z'));
+  assert.equal(warning(missing, 'price_series_missing')!.text, '가격 기록이 없는 종목: 현대자동차(krx:005380).');
+  const empty = copyStore(next.store);
+  empty.files.delete('prices.json');
+  const none = await readStatus(empty, at('2026-11-03T07:30:00Z'));
+  for (const hint of [warning(missing, 'price_series_missing')!.hint, warning(none, 'prices_missing')!.hint]) {
+    assert.ok(hint.includes('KR_PRICE_API_KEY') && !hint.includes('US_PRICE_API_KEY'), hint);
+  }
+
+  // prices.json as the day before left it: a write that failed, never a refused price, as Korean ones are not refused.
+  const unsaved = copyStore(next.store);
+  unsaved.files.set('prices.json', { ...day.store.files.get('prices.json')! });
+  const stale = warning(await readStatus(unsaved, at('2026-11-03T07:30:00Z')), 'price_stale')!;
+  assert.ok(stale.text.endsWith(' 삼성전자, SK하이닉스, NAVER, 현대자동차, KODEX 200.'), stale.text);
+  assert.ok(stale.hint.startsWith('그날 가격 파일을 쓰지 못했을 수 있습니다'), stale.hint);
+});
+
 test('derived checks: stale statistics, the daily write cap, observations and shadow counts', async () => {
   const base = await sharedDay();
   // Older than 26 hours, or no full job by 16:10 KST of the next day.
@@ -580,6 +626,7 @@ test('what a full run leaves without a failure code: a US history adjusted again
   assert.deepEqual([nvda.lastSuccessAt, nvda.lastAttempt], ['2026-11-02T06:20:00.000Z', { at: '2026-11-02T06:20:00.000Z', code: 'ok' }]);
   assert.deepEqual(codes(status), ['price_stale']);
   assert.equal(warning(status, 'price_stale')!.text, '마지막 전체 작업(2026-11-03 15:20 KST)에서 새 가격이 저장되지 않은 종목: 엔비디아.');
+  assert.ok(warning(status, 'price_stale')!.hint.startsWith('받은 가격이 저장된 가격과 맞지 않아 저장을 건너뛰었거나, 그날 가격 파일을 쓰지 못했을 수'));
 
   // prices.json as the run before left it (its write deferred or failed): every series is behind.
   const unsaved = copyStore(next.store);
