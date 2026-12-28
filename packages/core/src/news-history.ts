@@ -574,6 +574,19 @@ export const HISTORY_DISCLAIMER = '상승·하락 전망은 뉴스와 과거 사
 export const HISTORY_SHARE_LABEL = '과거 상승 비중(미래 확률 아님)';
 export const DIFFERENT_HORIZONS_NOTE = '두 전망은 보는 기간과 쓰는 뉴스가 달라 서로 다를 수 있습니다.';
 export const STATS_NOT_PUBLIC_MESSAGE = '과거 사례 통계는 데이터 이용 허가 확인 뒤 공개';
+/** US companies: the server collects no prices for them (COLLECTED_PROVIDERS), so there is no permission to wait for. */
+export const STATS_NOT_OFFERED_MESSAGE = '미국은 쓸 수 있는 주가 자료가 없어 과거 사례 통계를 제공하지 않음';
+
+/** What stands in for the statistics a market does not show: the sentence, and what is said for the verdict. */
+export interface HiddenStatsText { message: string; verdict: string }
+
+/** `region` as in Company. */
+export function hiddenStatsText(region: string): HiddenStatsText {
+  return region === 'US'
+    ? { message: STATS_NOT_OFFERED_MESSAGE, verdict: '없음' }
+    : { message: STATS_NOT_PUBLIC_MESSAGE, verdict: '공개 전' };
+}
+
 /** Day card for no_overnight_news: no positive or negative related article overnight, and not all neutral (none, or some not classified yet). */
 export const NO_OVERNIGHT_NEWS_MESSAGE = '판단 유보 · 밤사이 분류된 새 뉴스 없음';
 /** Day card when the overnight window had related articles and every one was neutral. */

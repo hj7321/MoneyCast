@@ -1,12 +1,11 @@
 import { isNewsTopicKey, newsTopicLabel, type NewsTopicKey } from './news-topics.js';
 import type { NewsAnalysis } from './index.js';
 import {
-  deriveBaselineSignal, deriveOvernightSignal, integrateOutlook, integrationMessage, overnightSummaryText, validationBadge,
+  deriveBaselineSignal, deriveOvernightSignal, hiddenStatsText, integrateOutlook, integrationMessage, overnightSummaryText, validationBadge,
   HISTORY_SHARE_LABEL, HORIZON_LABELS, IDENTITY_UNVERIFIED_MESSAGE, NEUTRAL_OVERNIGHT_NEWS_MESSAGE, NO_HISTORY_MESSAGE,
-  NO_OVERNIGHT_NEWS_MESSAGE, NOT_CHECKED_OVERNIGHT_MESSAGE, PRICE_UNAVAILABLE_MESSAGE, SIGNAL_LABELS, STATS_NOT_PUBLIC_MESSAGE,
-  VERDICT_LABELS,
-  type CaseRef, type CaseStats, type CompanyHistory, type DirectionStats, type HistoryCoverage, type HistorySources, type Horizon,
-  type HorizonHistory, type IntegratedOutlook, type OvernightEvidence, type OvernightSignal, type SampleStats, type Signal, type Verdict,
+  NO_OVERNIGHT_NEWS_MESSAGE, NOT_CHECKED_OVERNIGHT_MESSAGE, PRICE_UNAVAILABLE_MESSAGE, SIGNAL_LABELS, VERDICT_LABELS,
+  type CaseRef, type CaseStats, type CompanyHistory, type DirectionStats, type HiddenStatsText, type HistoryCoverage, type HistorySources,
+  type Horizon, type HorizonHistory, type IntegratedOutlook, type OvernightEvidence, type OvernightSignal, type SampleStats, type Signal, type Verdict,
 } from './news-history.js';
 
 /**
@@ -48,8 +47,8 @@ export interface HorizonView {
 export interface HistoryView {
   day: HorizonView;
   week: HorizonView;
-  /** False for stats_not_public: no statistic, coverage, date or source may be shown. */
-  statsPublic: boolean;
+  /** Set for stats_not_public only: no statistic, coverage, date or source may be shown, and this stands in for them. */
+  hiddenStats: HiddenStatsText | null;
   statsAge: StatsAge;
   /** A news source was rate limited or failed in this analysis (skipped sources do not count). */
   partialNews: boolean;
@@ -257,8 +256,8 @@ export function weekNewsLine(a: Pick<NewsAnalysis, 'status' | 'positiveFactors' 
 }
 
 /** Card line about past cases: why there are none, or the verdict for the baseline's direction. */
-export function pastCasesLine(history: ReadyCompanyHistory, horizon: Horizon, baseline: Signal, nowMs: number): string {
-  if (history.status === 'stats_not_public') return STATS_NOT_PUBLIC_MESSAGE;
+export function pastCasesLine(history: ReadyCompanyHistory, horizon: Horizon, baseline: Signal, nowMs: number, region: string): string {
+  if (history.status === 'stats_not_public') return hiddenStatsText(region).message;
   if (history.status === 'no_history') return NO_HISTORY_MESSAGE;
   if (history.status === 'identity_unverified') return IDENTITY_UNVERIFIED_MESSAGE;
   if (history.status === 'price_unavailable') return PRICE_UNAVAILABLE_MESSAGE;
@@ -302,7 +301,7 @@ export function deriveHistoryView(analysis: NewsAnalysis, history: ReadyCompanyH
       validationLabel: validationBadge(h.validation, integrated.signal, analysis.company.region),
       newsLine: overnightSignal ? dayNewsLine(overnightSignal) : weekNewsLine(analysis),
       lastCheckLine: overnightSignal?.reason === 'not_checked' ? lastNewsCheckLine(analysis.asOf, targetYear(h.targetWindow)) : null,
-      pastLine: pastCasesLine(history, horizon, baseline, nowMs),
+      pastLine: pastCasesLine(history, horizon, baseline, nowMs, analysis.company.region),
       integrationLine: integrationMessage(integrated.note, horizon),
       changeLine: integrated.changed ? `기준선 ${SIGNAL_LABELS[baseline]}에서 판단 유보로 낮췄습니다.` : null,
     };
@@ -310,7 +309,7 @@ export function deriveHistoryView(analysis: NewsAnalysis, history: ReadyCompanyH
   return {
     day: build('day', overnight.signal, overnight),
     week: build('week', deriveBaselineSignal(analysis), null),
-    statsPublic: history.status !== 'stats_not_public',
+    hiddenStats: history.status === 'stats_not_public' ? hiddenStatsText(analysis.company.region) : null,
     statsAge: age,
     partialNews: (analysis.sources ?? []).some(source => source.status === 'rate_limited' || source.status === 'error'),
   };
@@ -337,8 +336,8 @@ export function outlookSectionTitle(horizon: Horizon, target?: Pick<HorizonHisto
   return `③ ${evidenceHorizonLabel(horizon, target)} 참고 전망(통합)`;
 }
 
-export function outlookSummaryLine(view: HorizonView, statsPublic: boolean): string {
-  const verdict = !statsPublic ? '공개 전' : view.verdict === null ? '해당 없음' : VERDICT_LABELS[view.verdict];
+export function outlookSummaryLine(view: HorizonView, hidden: HiddenStatsText | null): string {
+  const verdict = hidden ? hidden.verdict : view.verdict === null ? '해당 없음' : VERDICT_LABELS[view.verdict];
   return `기준선 ${SIGNAL_LABELS[view.baseline]} · 통합 ${view.signalLabel} · 판정 ${verdict}`;
 }
 

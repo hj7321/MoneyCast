@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ASK_ANSWER_NOTE, ASK_REFUSAL_REASONS, ASK_TEMPLATE_NOTE, ASK_TERM_IDS, ASK_TERMS, HISTORY_DISCLAIMER, NEWS_ASK_VERSION, NEWS_HISTORY_VERSION,
-  NEWS_TOPIC_KEYS, STATS_NOT_PUBLIC_MESSAGE, askSuggestions, companies, parseAskAnswer, parseAskAvailability,
+  NEWS_TOPIC_KEYS, STATS_NOT_OFFERED_MESSAGE, STATS_NOT_PUBLIC_MESSAGE, askSuggestions, companies, parseAskAnswer, parseAskAvailability,
   type AskAnswer, type Company, type CompanyHistory, type NewsAnalysis, type NewsArticle,
 } from '@moneycast/core';
 import { buildCompanyHistory, parsePublicMarkets, type HistoryServe } from './history-serve.js';
@@ -317,6 +317,17 @@ test('code refusals cost no model call, no news read and no daily count', async 
 });
 
 // --- the answer loop ----------------------------------------------------------------------------------
+
+test('an answer about a US company says that no past-case statistics are offered, not that they come later', async () => {
+  const us = companies.find(item => item.id === 'nasdaq:AAPL')!;
+  const { ask } = setup({
+    client: scripted([answerReply('설명입니다.')]), analysis: () => analysisOf({ company: us }),
+    history: buildCompanyHistory({ company: us, exchange: 'NASDAQ', nowMs: NOW, publicMarkets: parsePublicMarkets(''), stats: null }),
+  });
+  const result = await ask.answer(question(QUESTION, us.id));
+  assert.ok(result.status === 'answered');
+  assert.deepEqual(result.limits, [ASK_ANSWER_NOTE, NEWS_TIME_LINE, STATS_NOT_OFFERED_MESSAGE]);
+});
 
 test('a direct answer: one call, tokens filled from the facts, links only from A ids, the question only inside user', async () => {
   const client = scripted([(prompt: LlmPrompt) => answerReply(

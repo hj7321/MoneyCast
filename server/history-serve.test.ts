@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  companies, parseCompanyHistory,
+  STATS_NOT_OFFERED_MESSAGE, companies, hiddenStatsText, parseCompanyHistory,
   type CaseStats, type Company, type CompanyHistory, type DirectionStats, type Horizon, type NewsAnalysis,
 } from '@moneycast/core';
 import type { CompanyStats } from './history-stats.js';
@@ -16,6 +16,7 @@ import {
 import {
   CALENDAR_UNVERIFIED, EXCHANGE_CALENDARS, addDays, dayTargetWindow, sessionOn, weekTargetWindow, zonedTimeToUtc, type Exchange,
 } from './market-calendar.js';
+import { COLLECTED_PROVIDERS, companyPriceIdentities } from './price-provider.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -186,6 +187,14 @@ test('no public market: every company, Hyundai included, answers stats_not_publi
     assert.equal(store.reads.length, 0, `markets ${JSON.stringify(markets)}`);
   }
   assert.ok(companies.some(item => item.id === 'krx:005380'), 'Hyundai is in the catalog and answered like the rest');
+});
+
+test('the screen says a company has no statistics to offer exactly while nobody collects its prices', () => {
+  for (const item of companies) {
+    const collected = COLLECTED_PROVIDERS.includes(companyPriceIdentities(item.id)!.stock.provider);
+    // On a failure: COLLECTED_PROVIDERS changed, so hiddenStatsText and the term stats_not_public have to follow.
+    assert.equal(hiddenStatsText(item.region).message === STATS_NOT_OFFERED_MESSAGE, !collected, item.id);
+  }
 });
 
 test('KR public: Korean companies get their statistics with sampleOrigin, US companies stay not public, one read', async () => {

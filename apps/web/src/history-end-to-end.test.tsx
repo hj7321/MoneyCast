@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import {
-  companies, coverageLine, sampleLine, sourcesLine, NEWS_CACHE_ANALYSIS_VERSION, STATS_NOT_PUBLIC_MESSAGE,
+  companies, coverageLine, sampleLine, sourcesLine, NEWS_CACHE_ANALYSIS_VERSION, STATS_NOT_OFFERED_MESSAGE, STATS_NOT_PUBLIC_MESSAGE,
   type CaseStats, type Company, type DirectionStats, type Horizon, type NewsAnalysis, type NewsArticle, type ReadyCompanyHistory,
 } from '@moneycast/core';
 import { createApiHandler } from '../../../api/index.js';
@@ -318,14 +318,14 @@ test('end to end, on with KR public: Korean statistics from stats.json reach the
   assert.ok(within(block).getByText('가격 기준일 2026-11-20'));
   assert.deepEqual(store.reads, [{ file: 'stats.json', fresh: false }]);
 
-  // The same deployment for a market without permission: no number, and no further stats.json read.
+  // The same deployment for a US company: why there are no statistics, no number, and no further stats.json read.
   fireEvent.click(screen.getByRole('button', { name: /마이크로소프트/ }));
   await waitFor(() => {
     section = screen.getByRole('region', { name: SECTION });
     assert.ok(within(section).getByText('다음 거래일 · 11/23(월)'));
   }, WAIT);
   ({ day, week } = cards(section));
-  for (const text of ['상승 전망', '밤사이 긍정 기사 2건', STATS_NOT_PUBLIC_MESSAGE]) assert.ok(within(day).getByText(text), text);
+  for (const text of ['상승 전망', '밤사이 긍정 기사 2건', STATS_NOT_OFFERED_MESSAGE]) assert.ok(within(day).getByText(text), text);
   assert.ok(within(week).getByText('다음 주 · 11/23(월)~11/30(월)'));
   assert.doesNotMatch(section.textContent ?? '', /\d+(\.\d+)?%/);
   assert.deepEqual(historyRequests().map(item => [item.path, (item.body as { status: string }).status]), [

@@ -1,8 +1,8 @@
 import {
   ARTICLE_TIME_MARGIN_MS, ASK_TERM_IDS, ASK_TERMS, BACKFILL_SAMPLE_NOTE, EXPIRED_STATS_MESSAGE, GDELT_CREDIT, HISTORY_DISCLAIMER,
-  HORIZON_LABELS, MARKETAUX_TOP_NOTE, SIGNAL_LABELS, STATS_NOT_PUBLIC_MESSAGE, VERDICT_LABELS, WEEKDAYS_ONLY_NOTE,
+  HORIZON_LABELS, MARKETAUX_TOP_NOTE, SIGNAL_LABELS, VERDICT_LABELS, WEEKDAYS_ONLY_NOTE,
   classifyNewsTopics, coverageLine, deriveHistoryView, evidenceHorizonLabel, formatKstTime, formatPoints, formatReturn, formatShare,
-  isNewsTopicKey, newsTopicLabel, parseAskEvidence, sourcesLine, statsAge,
+  hiddenStatsText, isNewsTopicKey, newsTopicLabel, parseAskEvidence, sourcesLine, statsAge,
   type AskEvidence, type AskTermId, type CaseRef, type CaseStats, type Company, type CompanyHistory, type DirectionStats, type Horizon,
   type HistoryView, type HorizonHistory, type NewsAnalysis, type NewsArticle, type NewsTopicKey, type ReadyCompanyHistory,
 } from '../packages/core/src/index.js';
@@ -14,7 +14,8 @@ import { plainText } from './provider.js';
 //   stays in the FactTable and the server fills it after checking the model's text. Apart from article and case
 //   titles, source names and the ids themselves, no tool result holds a digit.
 // - stats_not_public: get_history and get_cases answer exactly { tool, status: 'private' } and add no fact or link,
-//   get_outlook names the verdict '공개 전', and get_data_status carries no statistics time, coverage or price fields.
+//   get_outlook names the verdict as the screen does (hiddenStatsText), and get_data_status carries no statistics time,
+//   coverage or price fields.
 // - runAskTool never throws; a fault is { tool, status: 'error' }.
 
 export const ASK_TOOL_NAMES = ['get_outlook', 'get_articles', 'get_history', 'get_cases', 'explain_term', 'get_data_status'] as const;
@@ -182,7 +183,7 @@ function horizonOutlook(ctx: AskToolContext, history: ReadyCompanyHistory, view:
   // The card's own name for the horizon: '오늘 장' while the target session is open.
   const name = evidenceHorizonLabel(horizon, target);
   const add = (field: string, label: string, value: string) => fact(ctx, `outlook.${horizon}.${field}`, `${name} · ${label}`, value);
-  const verdict = !view.statsPublic ? '공개 전' : item.verdict === null ? '해당 없음' : VERDICT_LABELS[item.verdict];
+  const verdict = view.hiddenStats ? view.hiddenStats.verdict : item.verdict === null ? '해당 없음' : VERDICT_LABELS[item.verdict];
   return {
     title: add('title', '카드 제목', item.title),
     signal: add('signal', '통합 전망', item.signalLabel),
@@ -192,13 +193,13 @@ function horizonOutlook(ctx: AskToolContext, history: ReadyCompanyHistory, view:
     newsLine: add('news', '뉴스 근거', item.newsLine),
     ...(item.lastCheckLine !== null ? { lastCheckLine: add('last_check', '마지막 뉴스 확인', item.lastCheckLine) } : {}),
     pastLine: add('past', '과거 사례 요약', item.pastLine),
-    // As the screen shows it: a market without permission names that instead of the integration rule.
-    integrationLine: add('integration', '통합 이유', view.statsPublic ? item.integrationLine : STATS_NOT_PUBLIC_MESSAGE),
+    // As the screen shows it: a market whose statistics are not public says why instead of the integration rule.
+    integrationLine: add('integration', '통합 이유', view.hiddenStats ? view.hiddenStats.message : item.integrationLine),
     ...(item.changeLine !== null ? { changeLine: add('change', '기준선 변경', item.changeLine) } : {}),
     phase: target.phase,
     signalCode: item.integrated.signal,
     baselineCode: item.baseline,
-    verdictCode: view.statsPublic ? item.verdict : null,
+    verdictCode: view.hiddenStats ? null : item.verdict,
     ...(horizon === 'day' ? { overnightReason: item.overnight?.reason ?? null } : {}),
     changed: item.integrated.changed,
   };
@@ -210,7 +211,7 @@ function getOutlook(_args: AskToolArgs, ctx: AskToolContext): AskToolResult {
   if (!history) return { tool: 'get_outlook', status: 'not_shown', current };
   const view = deriveHistoryView(ctx.analysis, history, ctx.nowMs);
   return {
-    tool: 'get_outlook', status: 'shown', current, statsPublic: view.statsPublic, statsAge: view.statsAge,
+    tool: 'get_outlook', status: 'shown', current, statsPublic: view.hiddenStats === null, statsAge: view.statsAge,
     day: horizonOutlook(ctx, history, view, 'day'), week: horizonOutlook(ctx, history, view, 'week'),
   };
 }
@@ -434,7 +435,7 @@ function getDataStatus(_args: AskToolArgs, ctx: AskToolContext): AskToolResult {
     const h = history.horizons[horizon];
     return h.directions !== null && (!h.sampleOrigin || h.sampleOrigin.includesBackfill);
   })) note('backfill', BACKFILL_SAMPLE_NOTE);
-  if (ctx.history.status === 'stats_not_public') note('stats_not_public', STATS_NOT_PUBLIC_MESSAGE);
+  if (ctx.history.status === 'stats_not_public') note('stats_not_public', hiddenStatsText(ctx.company.region).message);
   return {
     tool: 'get_data_status', status: 'ok',
     asOf: fact(ctx, 'status.as_of', '뉴스 기준 시각', formatKstTime(a.asOf, year)),
