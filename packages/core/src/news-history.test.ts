@@ -331,6 +331,13 @@ test('labels use the plan wording', () => {
   assert.equal(VERDICT_LABELS.insufficient, '근거 부족');
   assert.equal(history.NO_OVERNIGHT_NEWS_MESSAGE, '판단 유보 · 밤사이 분류된 새 뉴스 없음');
   assert.equal(history.STATS_NOT_PUBLIC_MESSAGE, '과거 사례 통계는 데이터 이용 허가 확인 뒤 공개');
+  assert.equal(history.STATS_NOT_OFFERED_MESSAGE, '미국은 쓸 수 있는 주가 자료가 없어 과거 사례 통계를 제공하지 않음');
+});
+
+test('statistics that are not shown: Korea waits for a permission, and the US text promises nothing later', () => {
+  assert.deepEqual(history.hiddenStatsText('KR'), { message: history.STATS_NOT_PUBLIC_MESSAGE, verdict: '공개 전' });
+  assert.deepEqual(history.hiddenStatsText('US'), { message: history.STATS_NOT_OFFERED_MESSAGE, verdict: '없음' });
+  assert.doesNotMatch(Object.values(history.hiddenStatsText('US')).join(' '), /공개|허가/);
 });
 
 test('validation badge falls back to the pre-validation badge outside the evaluated scope', () => {

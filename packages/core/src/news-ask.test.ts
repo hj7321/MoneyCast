@@ -180,6 +180,8 @@ test('the term dictionary: unique ids in order, no digit and nothing the model m
     }
   }
   assert.deepEqual(ASK_TERMS.past_up_share, { label: '과거 상승 비중(미래 확률 아님)', text: '과거 사례 가운데 오른 사례의 비중입니다. 앞으로 오를지를 뜻하지 않습니다.' });
+  // The same reasons as on the cards, in words that stay true once Korea's statistics are public.
+  assert.match(ASK_TERMS.stats_not_public.text, /한국은 주가 데이터 제공자의 이용 허가를 확인한 뒤에 보여 주고, 미국은 쓸 수 있는 주가 자료가 없어 제공하지 않습니다\./);
   assert.ok(Object.isFrozen(ASK_TERMS) && Object.isFrozen(ASK_TERMS.median));
 });
 

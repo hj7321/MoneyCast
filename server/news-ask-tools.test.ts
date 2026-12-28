@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ASK_TERM_IDS, ASK_TERMS, BACKFILL_SAMPLE_NOTE, EXPIRED_STATS_MESSAGE, GDELT_CREDIT, HISTORY_DISCLAIMER, MARKETAUX_TOP_NOTE,
-  NEWS_HISTORY_VERSION, NEWS_TOPIC_KEYS, STATS_NOT_PUBLIC_MESSAGE, companies, parseCompanyHistory,
+  NEWS_HISTORY_VERSION, NEWS_TOPIC_KEYS, STATS_NOT_OFFERED_MESSAGE, STATS_NOT_PUBLIC_MESSAGE, companies, parseCompanyHistory,
   type CaseStats, type CompanyHistory, type DirectionStats, type Horizon, type NewsAnalysis, type NewsArticle, type Verdict,
 } from '@moneycast/core';
 import { buildCompanyHistory, parsePublicMarkets } from './history-serve.js';
@@ -422,6 +422,22 @@ test('a market without permission: get_history and get_cases say private and not
   assert.deepEqual([status.history, status.statsPublic], ['stats_not_public', false]);
   assert.deepEqual((status.notes as Array<{ code: string }>).map(note => note.code), ['marketaux_top', 'gdelt', 'stats_not_public']);
   assert.equal(value(ctx, status.disclaimer), HISTORY_DISCLAIMER);
+});
+
+test('a US company: the outlook and the data note say that no statistics are offered, not that they come later', () => {
+  const us = companies.find(item => item.id === 'nasdaq:AAPL')!;
+  const history = buildCompanyHistory({ company: us, exchange: 'NASDAQ', nowMs: NOW, publicMarkets: parsePublicMarkets(''), stats: null });
+  const ctx: AskToolContext = { ...contextOf(history, analysisOf({ company: us })), company: us };
+  const outlook = run(ctx, 'get_outlook');
+  for (const horizon of ['day', 'week'] as const) {
+    const item = outlook[horizon] as Record<string, unknown>;
+    assert.deepEqual([value(ctx, item.verdict), item.verdictCode, value(ctx, item.pastLine), value(ctx, item.integrationLine)],
+      ['없음', null, STATS_NOT_OFFERED_MESSAGE, STATS_NOT_OFFERED_MESSAGE], horizon);
+  }
+  const status = run(ctx, 'get_data_status');
+  assert.deepEqual([outlook.statsPublic, status.history, status.statsPublic], [false, 'stats_not_public', false]);
+  const note = (status.notes as Array<{ code: string; text?: unknown }>).find(item => item.code === 'stats_not_public');
+  assert.equal(value(ctx, note?.text), STATS_NOT_OFFERED_MESSAGE);
 });
 
 test('the six tools and every fact value carry none of the public statistics for a market without permission', () => {

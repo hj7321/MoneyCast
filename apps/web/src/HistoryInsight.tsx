@@ -4,7 +4,7 @@ import {
   DIFFERENT_HORIZONS_NOTE, EXPIRED_STATS_MESSAGE, GDELT_CREDIT, HISTORY_DISCLAIMER, HISTORY_LOADING_MESSAGE,
   HISTORY_RETRY_LABEL, HISTORY_SECTION_TITLE, HISTORY_UNAVAILABLE_MESSAGE, IDENTITY_UNVERIFIED_MESSAGE,
   MARKETAUX_TOP_NOTE, NEWS_WINDOW_LABEL, NO_HISTORY_MESSAGE, PARTIAL_NEWS_NOTE, PRICE_UNAVAILABLE_MESSAGE, RESULT_DEFINITIONS,
-  STALE_STATS_LABEL, STATS_NOT_PUBLIC_MESSAGE,
+  STALE_STATS_LABEL,
   caseListSummary, caseRefLine, caseStatsLines, coverageLine, deriveHistoryView, evidenceTitle, excludedLines, formatKstTime,
   insufficientReasonLine, outlookSectionTitle, outlookSummaryLine, overnightEvidenceLine, parseCompanyHistory, sampleLine,
   sourcesLine, targetLine, targetYear, topicCaseLines,
@@ -160,7 +160,7 @@ function card(item: HorizonView, selected: boolean, onSelect: () => void): JSX.E
 }
 
 function caseMessage(history: ReadyCompanyHistory, view: HistoryView, horizon: Horizon): string | null {
-  if (!view.statsPublic) return STATS_NOT_PUBLIC_MESSAGE;
+  if (view.hiddenStats) return view.hiddenStats.message;
   if (history.status === 'no_history') return NO_HISTORY_MESSAGE;
   if (history.status === 'identity_unverified') return IDENTITY_UNVERIFIED_MESSAGE;
   if (history.status === 'price_unavailable') return PRICE_UNAVAILABLE_MESSAGE;
@@ -208,12 +208,12 @@ function outlookBlock(history: ReadyCompanyHistory, view: HistoryView, horizon: 
   return <div>
     <h5>{outlookSectionTitle(horizon, raw.targetWindow)}</h5>
     <span className="history-validation">{item.validationLabel}</span>
-    <p>{outlookSummaryLine(item, view.statsPublic)}</p>
+    <p>{outlookSummaryLine(item, view.hiddenStats)}</p>
     {item.changeLine !== null && <p>{item.changeLine}</p>}
-    <p>{view.statsPublic ? item.integrationLine : STATS_NOT_PUBLIC_MESSAGE}</p>
+    <p>{view.hiddenStats ? view.hiddenStats.message : item.integrationLine}</p>
     {item.verdict === 'insufficient' && direction !== null && direction.reason !== undefined && <p>{insufficientReasonLine(direction.reason)}</p>}
     {direction !== null && direction.sample !== null && <p>{sampleLine(direction.sample)}</p>}
-    {view.statsPublic && raw.directions !== null && (!raw.sampleOrigin || raw.sampleOrigin.includesBackfill) && <p>{BACKFILL_SAMPLE_NOTE}</p>}
+    {!view.hiddenStats && raw.directions !== null && (!raw.sampleOrigin || raw.sampleOrigin.includesBackfill) && <p>{BACKFILL_SAMPLE_NOTE}</p>}
     {view.partialNews && <p>{PARTIAL_NEWS_NOTE}</p>}
     <p>{targetLine(horizon, raw.targetWindow)}</p>
     {horizon === 'day' && raw.newsWindow && <p>{`${NEWS_WINDOW_LABEL}: ${formatKstTime(raw.newsWindow.start, year)} ~ ${formatKstTime(raw.newsWindow.end, year)}`}</p>}
@@ -231,7 +231,7 @@ function kstDate(value: string): string {
   return Number.isFinite(ms) ? new Date(ms + KST_OFFSET_MS).toISOString().slice(0, 10) : value.slice(0, 10);
 }
 
-/** ④ Definitions, times and sources. A market without permission shows none of its numbers. */
+/** ④ Definitions, times and sources. A market whose statistics are not public shows none of its numbers. */
 function basisBlock(analysis: NewsAnalysis, history: ReadyCompanyHistory, view: HistoryView, horizon: Horizon): JSX.Element {
   const { coverage, dataAsOf, sources } = history;
   // Every instant in KST; one in the target window's year leaves the year out.
@@ -240,7 +240,7 @@ function basisBlock(analysis: NewsAnalysis, history: ReadyCompanyHistory, view: 
     <h5>{BASIS_SECTION_TITLE}</h5>
     <p>{RESULT_DEFINITIONS[horizon]}</p>
     <p>{`기사 기준 ${formatKstTime(analysis.asOf, year)}`}</p>
-    {!view.statsPublic ? <p>{STATS_NOT_PUBLIC_MESSAGE}</p> : <>
+    {view.hiddenStats ? <p>{view.hiddenStats.message}</p> : <>
       <p>{`가격 기준일 ${dataAsOf.lastPriceDate ?? '없음'}`}</p>
       <p>{`통계 계산 ${formatKstTime(dataAsOf.computedAt, year)}${view.statsAge === 'fresh' ? '' : ` · ${STALE_STATS_LABEL}`}`}</p>
       {dataAsOf.ledgerFrom !== null && dataAsOf.ledgerTo !== null &&

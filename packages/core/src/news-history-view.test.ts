@@ -10,7 +10,8 @@ import {
 } from './news-history-view.ts';
 import {
   deriveOvernightSignal, integrationMessage, parseCompanyHistory, HISTORY_SHARE_LABEL, IDENTITY_UNVERIFIED_MESSAGE, NEUTRAL_OVERNIGHT_NEWS_MESSAGE,
-  NO_HISTORY_MESSAGE, NO_OVERNIGHT_NEWS_MESSAGE, PRICE_UNAVAILABLE_MESSAGE, STATS_NOT_PUBLIC_MESSAGE, VALIDATION_BADGES,
+  NO_HISTORY_MESSAGE, NO_OVERNIGHT_NEWS_MESSAGE, PRICE_UNAVAILABLE_MESSAGE, STATS_NOT_OFFERED_MESSAGE, STATS_NOT_PUBLIC_MESSAGE,
+  VALIDATION_BADGES,
   type CaseStats, type DirectionStats, type Horizon, type HorizonHistory, type Verdict,
 } from './news-history.ts';
 import * as core from './index.ts';
@@ -187,18 +188,19 @@ test('week news line: every branch, counting related articles inside the analysi
 });
 
 test('past-cases line: one message per status, the expired case, a withheld baseline and the verdict', () => {
-  assert.equal(pastCasesLine(history({ status: 'stats_not_public' }), 'day', 'positive', NOW), STATS_NOT_PUBLIC_MESSAGE);
-  assert.equal(pastCasesLine(history({ status: 'no_history' }), 'week', 'positive', NOW), NO_HISTORY_MESSAGE);
-  assert.equal(pastCasesLine(history({ status: 'identity_unverified' }), 'day', 'negative', NOW), IDENTITY_UNVERIFIED_MESSAGE);
-  assert.equal(pastCasesLine(history({ status: 'price_unavailable' }), 'week', 'withheld', NOW), PRICE_UNAVAILABLE_MESSAGE);
-  assert.equal(pastCasesLine(history(), 'day', 'withheld', NOW), '과거 비슷한 날: 현재 방향이 없어 비교하지 않음');
-  assert.equal(pastCasesLine(history(), 'week', 'withheld', NOW), '과거 비슷한 주: 현재 방향이 없어 비교하지 않음');
-  assert.equal(pastCasesLine(history(), 'day', 'positive', NOW), '과거 비슷한 날: 지지');
-  assert.equal(pastCasesLine(history({ verdict: 'contradicts' }), 'week', 'negative', NOW), '과거 비슷한 주: 상충');
-  assert.equal(pastCasesLine(history({ verdict: 'no_clear_difference' }), 'week', 'positive', NOW), '과거 비슷한 주: 뚜렷한 차이 없음');
+  assert.equal(pastCasesLine(history({ status: 'stats_not_public' }), 'day', 'positive', NOW, 'KR'), STATS_NOT_PUBLIC_MESSAGE);
+  assert.equal(pastCasesLine(history({ status: 'stats_not_public' }), 'week', 'positive', NOW, 'US'), STATS_NOT_OFFERED_MESSAGE);
+  assert.equal(pastCasesLine(history({ status: 'no_history' }), 'week', 'positive', NOW, 'KR'), NO_HISTORY_MESSAGE);
+  assert.equal(pastCasesLine(history({ status: 'identity_unverified' }), 'day', 'negative', NOW, 'KR'), IDENTITY_UNVERIFIED_MESSAGE);
+  assert.equal(pastCasesLine(history({ status: 'price_unavailable' }), 'week', 'withheld', NOW, 'KR'), PRICE_UNAVAILABLE_MESSAGE);
+  assert.equal(pastCasesLine(history(), 'day', 'withheld', NOW, 'KR'), '과거 비슷한 날: 현재 방향이 없어 비교하지 않음');
+  assert.equal(pastCasesLine(history(), 'week', 'withheld', NOW, 'KR'), '과거 비슷한 주: 현재 방향이 없어 비교하지 않음');
+  assert.equal(pastCasesLine(history(), 'day', 'positive', NOW, 'KR'), '과거 비슷한 날: 지지');
+  assert.equal(pastCasesLine(history({ verdict: 'contradicts' }), 'week', 'negative', NOW, 'KR'), '과거 비슷한 주: 상충');
+  assert.equal(pastCasesLine(history({ verdict: 'no_clear_difference' }), 'week', 'positive', NOW, 'KR'), '과거 비슷한 주: 뚜렷한 차이 없음');
   const expired = history({ computedAt: iso(NOW - STATS_EXPIRED_AFTER_MS - 1) });
-  assert.equal(pastCasesLine(expired, 'day', 'positive', NOW), '과거 비슷한 날: 근거 부족');
-  assert.equal(pastCasesLine(history({ computedAt: iso(NOW - 4 * DAY) }), 'day', 'positive', NOW), '과거 비슷한 날: 지지', 'old statistics are still used');
+  assert.equal(pastCasesLine(expired, 'day', 'positive', NOW, 'KR'), '과거 비슷한 날: 근거 부족');
+  assert.equal(pastCasesLine(history({ computedAt: iso(NOW - 4 * DAY) }), 'day', 'positive', NOW, 'KR'), '과거 비슷한 날: 지지', 'old statistics are still used');
 });
 
 // --- the view -------------------------------------------------------------------
@@ -207,7 +209,7 @@ test('history view: both horizons from the analysis on screen, verdicts that sup
   const a = analysis({ positiveFactors: ['실적 개선'], articles: twoPositive() });
   const h = history();
   const v: HistoryView = deriveHistoryView(a, h, NOW);
-  assert.equal(v.statsPublic, true);
+  assert.equal(v.hiddenStats, null);
   assert.equal(v.statsAge, 'fresh');
   assert.equal(v.partialNews, false);
   const day: HorizonView = v.day;
@@ -231,7 +233,7 @@ test('history view: both horizons from the analysis on screen, verdicts that sup
   assert.equal(v.week.newsLine, '최근 7일 긍정 기사 2건');
   assert.equal(v.week.pastLine, '과거 비슷한 주: 지지');
   assert.equal(v.week.integrationLine, integrationMessage('supports', 'week'));
-  assert.equal(outlookSummaryLine(day, v.statsPublic), '기준선 상승 전망 · 통합 상승 전망 · 판정 지지');
+  assert.equal(outlookSummaryLine(day, v.hiddenStats), '기준선 상승 전망 · 통합 상승 전망 · 판정 지지');
 });
 
 test('history view: contradicts lowers the baseline to withheld and says so; the change line names the baseline', () => {
@@ -243,7 +245,7 @@ test('history view: contradicts lowers the baseline to withheld and says so; the
   assert.equal(v.day.pastLine, '과거 비슷한 날: 상충');
   assert.equal(v.week.baseline, 'negative');
   assert.equal(v.week.changeLine, '기준선 하락 전망에서 판단 유보로 낮췄습니다.');
-  assert.equal(outlookSummaryLine(v.week, true), '기준선 하락 전망 · 통합 판단 유보 · 판정 상충');
+  assert.equal(outlookSummaryLine(v.week, null), '기준선 하락 전망 · 통합 판단 유보 · 판정 상충');
   // Weakens and no clear difference keep the baseline; only the text differs.
   for (const verdict of ['weakens', 'no_clear_difference', 'insufficient'] as const) {
     const kept = deriveHistoryView(analysis({ articles: twoPositive() }), history({ verdict }), NOW).day;
@@ -252,23 +254,26 @@ test('history view: contradicts lowers the baseline to withheld and says so; the
 });
 
 test('history view: a market whose statistics are not public keeps the news signal and shows no verdict', () => {
-  const v = deriveHistoryView(analysis({ positiveFactors: ['실적'], articles: twoPositive() }), history({ status: 'stats_not_public' }), NOW);
-  assert.equal(v.statsPublic, false);
-  for (const h of [v.day, v.week]) {
-    assert.equal(h.verdict, null);
-    assert.equal(h.direction, null);
-    assert.equal(h.integrated.signal, h.baseline);
-    assert.equal(h.integrated.signal, 'positive');
-    assert.equal(h.validationLabel, '검증 전 · 참고 정보');
-    assert.equal(h.pastLine, STATS_NOT_PUBLIC_MESSAGE);
-    assert.equal(h.changeLine, null);
+  const us = COMPANIES.find(item => item.id === 'nasdaq:MSFT')!;
+  for (const [company, message, verdict] of [[COMPANY, STATS_NOT_PUBLIC_MESSAGE, '공개 전'], [us, STATS_NOT_OFFERED_MESSAGE, '없음']] as const) {
+    const v = deriveHistoryView(analysis({ company, positiveFactors: ['실적'], articles: twoPositive() }), history({ status: 'stats_not_public' }), NOW);
+    assert.deepEqual(v.hiddenStats, { message, verdict }, company.id);
+    for (const h of [v.day, v.week]) {
+      assert.equal(h.verdict, null);
+      assert.equal(h.direction, null);
+      assert.equal(h.integrated.signal, h.baseline);
+      assert.equal(h.integrated.signal, 'positive');
+      assert.equal(h.validationLabel, '검증 전 · 참고 정보');
+      assert.equal(h.pastLine, message, company.id);
+      assert.equal(h.changeLine, null);
+    }
+    assert.equal(outlookSummaryLine(v.day, v.hiddenStats), `기준선 상승 전망 · 통합 상승 전망 · 판정 ${verdict}`);
   }
-  assert.equal(outlookSummaryLine(v.day, v.statsPublic), '기준선 상승 전망 · 통합 상승 전망 · 판정 공개 전');
   // The other statuses without statistics: no verdict, the baseline stays.
   for (const status of ['no_history', 'identity_unverified', 'price_unavailable'] as const) {
     const other = deriveHistoryView(analysis({ articles: twoPositive() }), history({ status }), NOW);
-    assert.deepEqual([other.statsPublic, other.day.verdict, other.day.integrated.signal], [true, null, 'positive'], status);
-    assert.equal(outlookSummaryLine(other.day, other.statsPublic), '기준선 상승 전망 · 통합 상승 전망 · 판정 해당 없음', status);
+    assert.deepEqual([other.hiddenStats, other.day.verdict, other.day.integrated.signal], [null, null, 'positive'], status);
+    assert.equal(outlookSummaryLine(other.day, other.hiddenStats), '기준선 상승 전망 · 통합 상승 전망 · 판정 해당 없음', status);
   }
 });
 
@@ -291,7 +296,7 @@ test('history view: expired statistics are not used, old ones are; a withheld ba
   assert.equal(withheld.day.direction, null);
   assert.deepEqual(withheld.day.integrated, { signal: 'withheld', changed: false, note: 'baseline_withheld' });
   assert.equal(withheld.day.pastLine, '과거 비슷한 날: 현재 방향이 없어 비교하지 않음');
-  assert.equal(outlookSummaryLine(withheld.day, true), '기준선 판단 유보 · 통합 판단 유보 · 판정 해당 없음');
+  assert.equal(outlookSummaryLine(withheld.day, null), '기준선 판단 유보 · 통합 판단 유보 · 판정 해당 없음');
   assert.equal(withheld.week.newsLine, '최근 7일 분류된 기사 없음');
 });
 
@@ -427,7 +432,7 @@ test('the core entry re-exports every name the web screen imports', () => {
   const names = [
     'parseCompanyHistory', 'deriveHistoryView', 'HISTORY_SECTION_TITLE', 'EVIDENCE_TITLE', 'CASES_SECTION_TITLE', 'BASIS_SECTION_TITLE',
     'outlookSectionTitle', 'HISTORY_LOADING_MESSAGE', 'HISTORY_UNAVAILABLE_MESSAGE', 'HISTORY_RETRY_LABEL', 'DIFFERENT_HORIZONS_NOTE',
-    'HISTORY_DISCLAIMER', 'STATS_NOT_PUBLIC_MESSAGE', 'NO_HISTORY_MESSAGE', 'IDENTITY_UNVERIFIED_MESSAGE', 'PRICE_UNAVAILABLE_MESSAGE',
+    'HISTORY_DISCLAIMER', 'NO_HISTORY_MESSAGE', 'IDENTITY_UNVERIFIED_MESSAGE', 'PRICE_UNAVAILABLE_MESSAGE',
     'EXPIRED_STATS_MESSAGE', 'STALE_STATS_LABEL', 'PARTIAL_NEWS_NOTE', 'BACKFILL_SAMPLE_NOTE', 'CASE_DIRECTION_TITLES', 'CASE_WINDOW_NOTES',
     'CASE_BASIS_NOTE', 'RESULT_DEFINITIONS', 'MARKETAUX_TOP_NOTE', 'GDELT_CREDIT', 'NEWS_WINDOW_LABEL', 'HORIZON_LABELS', 'caseStatsLines',
     'topicCaseLines', 'caseListSummary', 'caseRefLine', 'sampleLine', 'targetLine', 'overnightEvidenceLine', 'outlookSummaryLine',
@@ -486,7 +491,7 @@ test('no exported string and no function output contains a forbidden word or an 
           for (const factors of factorSets) {
             const v = deriveHistoryView(analysis({ articles, ...factors }), h, NOW);
             for (const item of [v.day, v.week]) {
-              texts.push(item.title, item.signalLabel, item.validationLabel, item.newsLine, item.pastLine, item.integrationLine, outlookSummaryLine(item, v.statsPublic));
+              texts.push(item.title, item.signalLabel, item.validationLabel, item.newsLine, item.pastLine, item.integrationLine, outlookSummaryLine(item, v.hiddenStats));
               if (item.changeLine) texts.push(item.changeLine);
               if (item.overnight) texts.push(overnightEvidenceLine(item.overnight));
             }
@@ -495,6 +500,9 @@ test('no exported string and no function output contains a forbidden word or an 
       }
     }
   }
+  // The loop above is a Korean company; a US one has its own text in place of the statistics.
+  const us = deriveHistoryView(analysis({ company: COMPANIES.find(item => item.region === 'US')! }), history({ status: 'stats_not_public' }), NOW);
+  for (const item of [us.day, us.week]) texts.push(item.pastLine, outlookSummaryLine(item, us.hiddenStats));
   const h = history();
   for (const horizon of ['day', 'week'] as const) {
     const target = h.horizons[horizon].targetWindow;

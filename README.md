@@ -156,7 +156,7 @@ MARKETAUX_API_TOKEN=발급받은_서버_전용_토큰
 | `BLOB_READ_WRITE_TOKEN` | 루트 `.env`(로컬만) | 로컬에서 비공개 Blob 스냅샷을 쓸 때의 토큰. Vercel에서는 스토어를 프로젝트에 연결하면 `BLOB_STORE_ID`와 OIDC가 자동 설정 |
 | `HISTORY_INSIGHTS` | 루트 `.env`·Vercel | 과거 사례 데이터 작업. `off`(기본값, 빈 값·알 수 없는 값도 `off`)면 `/api/cron/history`가 `{"status":"off"}`만 답하고 Blob·가격 API를 건드리지 않음(저녁 `/api/cron/collect`는 이 값과 상관없이 돎). `collect`면 예약 작업이 기사 장부·일별 가격·통계를 비공개 Blob에 모으며 화면은 그대로. `on`이면 `collect`의 작업에 더해 `/api/news`가 `historyAvailable` 힌트를 붙이고 웹이 `/api/news/history`로 두 기간(다음 거래일·다음 주) 전망 카드를 보여 줌 |
 | `KR_PRICE_API_KEY` | 루트 `.env`·Vercel(서버 전용) | 한국 일별 가격: 공공데이터포털 일반 인증키(금융위원회 주식시세정보·증권상품시세정보). 미국 일별 가격은 더 받지 않으므로(2026-12-28 결정) 전에 쓰던 `US_PRICE_API_KEY`는 넣어도 쓰이지 않음(지워도 됨) |
-| `HISTORY_PUBLIC_MARKETS` | 루트 `.env`·Vercel | 주가로 계산한 과거 사례 통계를 보여 줄 시장. `KR`·`US`를 쉼표로 구분(공백·대소문자 무관, 그 밖의 값은 무시). 비어 있으면(기본) 없음: `on`이어도 카드에는 뉴스 기반 신호만 나오고 과거 사례 통계는 "허가 확인 뒤 공개"로 표시. 미국은 가격을 받지 않는 동안 넣어도 통계가 없음. 가격 제공자의 이용 허가를 확인한 시장만 넣음 |
+| `HISTORY_PUBLIC_MARKETS` | 루트 `.env`·Vercel | 주가로 계산한 과거 사례 통계를 보여 줄 시장. `KR`·`US`를 쉼표로 구분(공백·대소문자 무관, 그 밖의 값은 무시). 비어 있으면(기본) 없음: `on`이어도 카드에는 뉴스 기반 신호만 나오고 과거 사례 통계 자리에는 한국이면 "허가 확인 뒤 공개", 미국이면 "제공하지 않음"으로 표시. 미국은 가격을 받지 않는 동안 넣어도 통계가 없음. 가격 제공자의 이용 허가를 확인한 시장만 넣음 |
 | `HISTORY_STATUS_BLOB_TOKEN` | 루트 `.env`(로컬만) | `npm run history:status`(과거 데이터 점검)만 읽기 전용으로 쓰는 Blob 읽기·쓰기 토큰(`vercel_blob_rw_…`). Vercel에는 넣지 않음. `BLOB_READ_WRITE_TOKEN` 이름으로 넣으면 로컬 서버가 운영 Blob 파일을 읽고 쓰게 되므로 이 이름으로만 넣음 |
 | `GEMINI_API_KEY` | 루트 `.env`·Vercel | Google AI Studio의 Gemini API 키(결제 계정 미연결) |
 | `GEMINI_MODEL` | 루트 `.env`·Vercel | 기본 `gemini-3.5-flash-lite` |

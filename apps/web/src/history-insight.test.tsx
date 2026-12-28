@@ -7,7 +7,7 @@ import {
   sourcesLine, topicCaseLines,
   BACKFILL_SAMPLE_NOTE, CASE_BASIS_NOTE, CASE_WINDOW_NOTES, DIFFERENT_HORIZONS_NOTE, EXPIRED_STATS_MESSAGE, HISTORY_DISCLAIMER,
   IDENTITY_UNVERIFIED_MESSAGE, MARKETAUX_TOP_NOTE, NEWS_CACHE_ANALYSIS_VERSION, NO_HISTORY_MESSAGE, PARTIAL_NEWS_NOTE,
-  PRICE_UNAVAILABLE_MESSAGE, RESULT_DEFINITIONS, STATS_NOT_PUBLIC_MESSAGE,
+  PRICE_UNAVAILABLE_MESSAGE, RESULT_DEFINITIONS, STATS_NOT_OFFERED_MESSAGE,
   type CaseStats, type CompanyHistory, type DirectionStats, type HistoryReadyStatus, type HistoryValidation, type HorizonHistory,
   type NewsAnalysis, type NewsArticle, type ReadyCompanyHistory, type Verdict,
 } from '@moneycast/core';
@@ -493,24 +493,28 @@ test('weakening and no-clear-difference verdicts keep the baseline, say so, and 
   assertCleanText(section);
 });
 
-test('a market without permission shows the news signals but no statistic, price, date or source of the past cases', async () => {
-  serve({ news: () => json(news(MSFT)), history: () => json(history(MSFT, { status: 'stats_not_public' })) });
-  await openCompany(/마이크로소프트/);
+for (const market of [
+  { id: HYNIX, name: /SK하이닉스/, title: '다음 거래일 · 11/24(화)', message: '과거 사례 통계는 데이터 이용 허가 확인 뒤 공개', verdict: '공개 전' },
+  { id: MSFT, name: /마이크로소프트/, title: '다음 거래일 · 11/23(월)', message: '미국은 쓸 수 있는 주가 자료가 없어 과거 사례 통계를 제공하지 않음', verdict: '없음' },
+]) test(`a market whose statistics are not public (${market.id}) shows the news signals and why, but no statistic, price, date or source`, async () => {
+  serve({ news: () => json(news(market.id)), history: () => json(history(market.id, { status: 'stats_not_public' })) });
+  await openCompany(market.name);
   const section = await readyOutlook();
   const { day, week } = cards(section);
-  assert.ok(within(day).getByText('다음 거래일 · 11/23(월)'));
+  assert.ok(within(day).getByText(market.title));
   assert.ok(within(day).getByText('상승 전망'));
   assert.ok(within(day).getByText('밤사이 긍정 기사 2건'));
-  assert.ok(within(day).getByText('과거 사례 통계는 데이터 이용 허가 확인 뒤 공개'));
+  assert.ok(within(day).getByText(market.message));
   assert.ok(within(day).getByText('검증 전 · 참고 정보'));
   assert.ok(within(week).getByText('상승 전망'));
-  assert.ok(within(week).getByText('과거 사례 통계는 데이터 이용 허가 확인 뒤 공개'));
+  assert.ok(within(week).getByText(market.message));
   for (const card of [day, week]) {
     fireEvent.click(card);
     const block = evidence(section);
-    assert.ok(within(block).getAllByText(STATS_NOT_PUBLIC_MESSAGE).length >= 3, 'in ②, ③ and ④');
-    assert.ok(within(block).getByText('기준선 상승 전망 · 통합 상승 전망 · 판정 공개 전'));
+    assert.equal(within(block).getAllByText(market.message).length, 3, 'in ②, ③ and ④');
+    assert.ok(within(block).getByText(`기준선 상승 전망 · 통합 상승 전망 · 판정 ${market.verdict}`));
     const text = section.textContent ?? '';
+    assert.equal(/공개|허가/.test(text), market.id === HYNIX, 'only Korea is said to follow later');
     assert.doesNotMatch(text, /\d+(\.\d+)?%/);
     assert.equal(text.includes('수익률'), false);
     assert.equal(text.includes('통계 계산'), false);
@@ -786,7 +790,7 @@ test('an answer that lands after another company was picked is kept for its own 
   await settle();
   section = screen.getByRole('region', { name: SECTION });
   assert.ok(within(cards(section).day).getByText('다음 거래일 · 11/23(월)'));
-  assert.ok(within(cards(section).day).getByText(STATS_NOT_PUBLIC_MESSAGE));
+  assert.ok(within(cards(section).day).getByText(STATS_NOT_OFFERED_MESSAGE));
   assert.deepEqual(calls.history, [HYNIX, MSFT]);
 
   // Picking the first company again uses the answer that landed meanwhile.
@@ -947,8 +951,8 @@ test('on NASDAQ, news gathered before the US close has not checked the overnight
   const { day, week } = cards(section);
   assert.equal(day.querySelector('.history-card-title')?.textContent, '다음 거래일 · 11/24(화)');
   assert.ok(day.querySelector('.history-signal-withheld'));
-  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 11/24(화) 05:00\u00a0KST', STATS_NOT_PUBLIC_MESSAGE]);
-  assert.deepEqual(cardLines(week), ['최근 7일 긍정 기사 1건', STATS_NOT_PUBLIC_MESSAGE]);
+  assert.deepEqual(cardLines(day), ['판단 유보 · 밤사이 뉴스 아직 확인 전', '마지막 뉴스 확인 11/24(화) 05:00\u00a0KST', STATS_NOT_OFFERED_MESSAGE]);
+  assert.deepEqual(cardLines(week), ['최근 7일 긍정 기사 1건', STATS_NOT_OFFERED_MESSAGE]);
   const block = evidence(section);
   assert.ok(within(block).getByText('밤사이 뉴스 기준: 11/24(화) 06:00 KST ~ 11/24(화) 23:30 KST'));
   assert.ok(within(block).getByText('기사 기준 11/24(화) 05:00 KST'));
@@ -960,7 +964,7 @@ test('on NASDAQ, news gathered before the US close has not checked the overnight
   serve({ news: () => json(news(MSFT, { asOf: '2026-11-23T22:00:00.000Z', articles: early.articles })), history: notPublic });
   await openCompany(/마이크로소프트/);
   section = await readyOutlook();
-  assert.deepEqual(cardLines(cards(section).day), ['판단 유보 · 밤사이 분류된 새 뉴스 없음', STATS_NOT_PUBLIC_MESSAGE]);
+  assert.deepEqual(cardLines(cards(section).day), ['판단 유보 · 밤사이 분류된 새 뉴스 없음', STATS_NOT_OFFERED_MESSAGE]);
 });
 
 test('in every phase on both exchanges the day horizon has one name on its card and in its evidence, and the week is always the next week', async () => {

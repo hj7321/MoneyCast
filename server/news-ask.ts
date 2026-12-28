@@ -1,7 +1,7 @@
 import {
   ASK_ANSWER_NOTE, ASK_EVIDENCE_MAX, ASK_QUESTION_MAX_LENGTH, ASK_RAW_TEXT_MAX_LENGTH, ASK_REFUSAL_REASONS, ASK_TEMPLATE_NOTE, ASK_TERM_IDS,
-  ASK_TERMS, ASK_TEXT_MAX_LENGTH, COMPANY_NEWS_IDENTITY, NEWS_ASK_VERSION, NEWS_HISTORY_VERSION, NEWS_TOPIC_KEYS, STATS_NOT_PUBLIC_MESSAGE,
-  askHasPersonalData, askNewsTimeLine, companies, deriveHistoryView,
+  ASK_TERMS, ASK_TEXT_MAX_LENGTH, COMPANY_NEWS_IDENTITY, NEWS_ASK_VERSION, NEWS_HISTORY_VERSION, NEWS_TOPIC_KEYS,
+  askHasPersonalData, askNewsTimeLine, companies, deriveHistoryView, hiddenStatsText,
   type AskAnswer, type AskAvailability, type AskEvidence, type AskProviderId, type AskRefusalReason, type AskRequest, type AskTermId,
   type Company, type CompanyHistory, type NewsAnalysis,
 } from '../packages/core/src/index.js';
@@ -461,7 +461,7 @@ export function createNewsAsk(deps: {
         const context: AskToolResult[] = [runAskTool('get_outlook', ASK_DEFAULT_TOOL_ARGS, ctx), runAskTool('get_articles', ASK_DEFAULT_TOOL_ARGS, ctx)];
         const limits = (first: string) => [
           first, askNewsTimeLine(analysis.asOf, kstYear(ctx.nowMs)),
-          ...(history.status === 'stats_not_public' ? [STATS_NOT_PUBLIC_MESSAGE] : []),
+          ...(history.status === 'stats_not_public' ? [hiddenStatsText(company.region).message] : []),
         ];
         let lastTerm: AskTermId | null = null;
         const template = (note: AskDiscardNote) => done({
